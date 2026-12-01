@@ -80,21 +80,41 @@ body[data-view='dashboard'] { overflow-y: auto; background: var(--home-bg); }
 .host-copy { min-width: 0; }
 .host-copy strong { display: block; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .host-copy > span { display: block; font-size: 12px; color: var(--home-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; font-family: var(--home-mono); }
+/* 延迟与配置占卡片第二行，从名称所在列一直铺到行尾，不挤占地址列。 */
+.host-stats { grid-column: 2 / -1; grid-row: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-width: 0; margin-top: 6px; font-size: 12px; color: var(--home-muted); }
+.host-stat { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.host-stat.is-empty { opacity: .75; }
+.host-stat.is-loading::before { content: ''; width: 10px; height: 10px; border: 2px solid var(--home-line); border-top-color: var(--home-accent); border-radius: 50%; animation: host-stat-spin .8s linear infinite; }
+.host-stat[data-tone="good"] { color: var(--home-success); font-weight: 600; }
+.host-stat[data-tone="poor"], .host-stat[data-tone="error"] { color: var(--home-danger); }
+.host-stat[data-tone="poor"] { font-weight: 600; }
+.host-stat[data-tone="error"] { white-space: normal; overflow-wrap: anywhere; }
+.host-disk-meter { display: inline-block; flex: 0 0 auto; width: 56px; height: 4px; border-radius: 2px; background: var(--home-line); overflow: hidden; }
+.host-disk-meter > span { display: block; height: 100%; border-radius: inherit; background: var(--home-accent); }
+.host-disk-meter[data-level="high"] > span { background: var(--home-danger); }
+@keyframes host-stat-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .host-stat.is-loading::before { animation: none; } }
 .host-location { display: grid; grid-template-columns: 30px minmax(0, 1fr) 30px; align-items: center; gap: 6px; width: min(190px, 100%); font-size: 12px; color: var(--home-muted); white-space: nowrap; }
 .host-location-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .host-location.unknown .host-location-text { grid-column: 1 / 3; }
-#dashboard .host-location-refresh { display: grid; place-items: center; flex: 0 0 auto; width: 30px; height: 30px; padding: 0; border-radius: 50%; background: transparent; color: var(--home-muted); }
-#dashboard .host-location-refresh:hover, #dashboard .host-location-refresh:focus-visible { color: var(--home-accent-hover); background: var(--home-accent-soft); }
-#dashboard .host-location-refresh:disabled { opacity: .45; cursor: wait; }
-#dashboard .host-location-refresh svg { width: 15px; height: 15px; }
-@media (pointer: coarse) { #dashboard .host-location-refresh { width: 40px; height: 40px; } }
+#dashboard .host-location-refresh, #dashboard .host-stats-refresh { display: grid; place-items: center; flex: 0 0 auto; width: 30px; height: 30px; padding: 0; border-radius: 50%; background: transparent; color: var(--home-muted); }
+#dashboard .host-location-refresh:hover, #dashboard .host-location-refresh:focus-visible,
+#dashboard .host-stats-refresh:hover, #dashboard .host-stats-refresh:focus-visible { color: var(--home-accent-hover); background: var(--home-accent-soft); }
+#dashboard .host-location-refresh:disabled, #dashboard .host-stats-refresh:disabled { opacity: .45; cursor: wait; }
+#dashboard .host-location-refresh svg, #dashboard .host-stats-refresh svg { width: 15px; height: 15px; }
+#dashboard .host-stats-refresh { width: 24px; height: 24px; margin-left: -4px; }
+#dashboard .host-stats-refresh svg { width: 13px; height: 13px; }
+/* 触屏上两个圆形图标按钮都放大到易点按的尺寸，这条要排在尺寸覆盖规则之后。 */
+@media (pointer: coarse) { #dashboard .host-location-refresh, #dashboard .host-stats-refresh { width: 40px; height: 40px; margin-left: 0; } }
 .country-flag { flex: 0 0 auto; object-fit: cover; border-radius: 1px; }
 .host-location .country-flag { width: 30px; height: 22.5px; align-self: center; }
 #dashboard .connect-host { min-height: 36px; padding: 7px 11px; font-size: 13px; }
 #dashboard .host-row-action { padding: 8px 1px; background: none; color: var(--home-muted); font-size: 12px; min-height: 36px; white-space: nowrap; }
 #dashboard .host-row-action:hover { color: var(--home-accent-hover); }
 #dashboard .host-row-action.delete { font-size: 20px; }
-.host-list-footer { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--home-line); padding-top: 10px; margin-top: 12px; font-size: 11px; color: var(--home-muted); }
+.host-list-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; border-top: 1px solid var(--home-line); padding-top: 10px; margin-top: 12px; font-size: 11px; color: var(--home-muted); }
+.host-list-actions { display: inline-flex; align-items: center; gap: 16px; }
+#dashboard .home-text-button:disabled { opacity: .45; cursor: wait; }
 #dashboard .home-text-button { background: none; color: var(--home-muted); padding: 8px 0; font-size: 12px; white-space: nowrap; }
 #dashboard .home-text-button:hover { color: var(--home-accent-hover); }
 .home-empty { text-align: center; padding: 70px 16px; color: var(--home-muted); }
@@ -167,12 +187,18 @@ body[data-view='dashboard'] { overflow-y: auto; background: var(--home-bg); }
   .hosts-pane { padding-right: 18px; }
   .host-row { grid-template-columns: 32px minmax(0, 1fr) auto auto 22px; gap: 8px; }
   .host-location { grid-column: 2; grid-row: 2; max-width: none; }
-  .host-row .connect-host { grid-column: 3; grid-row: 1 / 3; }
-  .host-row .host-row-action { grid-column: 4; grid-row: 1 / 3; }
+  .host-stats { grid-row: 3; }
+  /* 这一档宽度下数据行经常占满整行，刷新按钮固定在行尾，避免它单独折到下一行。
+     用负外边距而不是 transform 来垂直居中：移动端模拟下，自动化测试的命中检查会把带 transform 的按钮误判为被父容器遮挡。 */
+  .host-stats { position: relative; padding-right: 32px; }
+  #dashboard .host-stats-refresh { position: absolute; right: 0; top: 50%; margin-top: -12px; margin-left: 0; }
+  .host-row .connect-host { grid-column: 3; grid-row: 1 / 4; }
+  .host-row .host-row-action { grid-column: 4; grid-row: 1 / 4; }
   .host-row .host-row-action.delete { grid-column: 5; }
   .storage-tag { display: none; }
   .host-globe { margin-top: 95px; }
 }
+@media (pointer: coarse) and (max-width: 1250px) { .host-stats { padding-right: 46px; } #dashboard .host-stats-refresh { margin-top: -20px; } }
 @media (max-width: 950px) {
   .home-main-grid { grid-template-columns: minmax(0, 1fr); }
   .hosts-pane { padding-right: 0; }
@@ -205,6 +231,8 @@ body[data-view='dashboard'] { overflow-y: auto; background: var(--home-bg); }
   .host-row .connect-host { grid-row: 1; }
   .host-copy strong { font-size: 13px; }
   .host-copy > span { font-size: 11px; }
+  .host-stats { gap: 3px 10px; font-size: 11px; }
+  .host-disk-meter { width: 44px; }
   .host-symbol { width: 28px; height: 28px; border-radius: 7px; }
   #dashboard .host-os-tile svg { width: 17px; height: 17px; }
   .host-list { max-height: none; }

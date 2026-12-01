@@ -25,6 +25,8 @@ async function fixture(page: Page, credentials: Credentials = { keychainId: keyI
     if (path === '/api/auth/me') return route.fulfill({ json: { account: { username: 'Administrator' }, provider: 'cloudflare' } });
     if (path === '/api/hosts' && method === 'GET') return route.fulfill({ json: { hosts: [host] } });
     if (path.endsWith('/credentials')) return route.fulfill({ json: credentials });
+    // 保存主机后的自动采集单独响应，不计入资料写入。
+    if (path.endsWith('/stats')) return route.fulfill({ json: { host } });
     if (path.startsWith('/api/hosts') && (method === 'POST' || method === 'PUT')) {
       writes.push(route.request().postDataJSON());
       return route.fulfill({ json: { host } });

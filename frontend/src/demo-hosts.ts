@@ -9,6 +9,7 @@ export const DEMO_HOSTS: CloudHost[] = [
     encoding: 'utf-8', fingerprint: 'SHA256:demo', hasCredential: true, updatedAt: now,
     location: { ip: '192.0.2.10', city: '东京', region: 'Tokyo', country: 'Japan', countryCode: 'JP', latitude: 35.6762, longitude: 139.6503 },
     system: { family: 'linux', distribution: 'ubuntu', name: 'Ubuntu', version: '24.04 LTS', architecture: 'x86_64' },
+    stats: { cpuCores: 4, memTotalBytes: 8269606912, diskTotalBytes: 85899345920, diskFreeBytes: 40802189312, latencyMs: 82, connectMs: 415, checkedAt: now },
   },
   {
     id: 'demo-singapore', name: 'Debian API', group: '生产环境', host: '198.51.100.24', port: 22,
@@ -16,6 +17,7 @@ export const DEMO_HOSTS: CloudHost[] = [
     encoding: 'utf-8', fingerprint: 'SHA256:demo', hasCredential: true, updatedAt: now,
     location: { ip: '198.51.100.24', city: '新加坡', country: 'Singapore', countryCode: 'SG', latitude: 1.3521, longitude: 103.8198 },
     system: { family: 'linux', distribution: 'debian', name: 'Debian GNU/Linux', version: '12', architecture: 'aarch64' },
+    stats: { cpuCores: 2, memTotalBytes: 4026531840, diskTotalBytes: 42949672960, diskFreeBytes: 10329495552, latencyMs: 214, connectMs: 730, checkedAt: now },
   },
   {
     id: 'demo-mumbai', name: 'Windows Worker', group: '边缘节点', host: '203.0.113.42', port: 2222,
