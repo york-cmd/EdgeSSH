@@ -1,8 +1,9 @@
 import { APIError, json, readJSON } from './http';
 import { EXEC_MAX_OUTPUT_BYTES } from '../backend/host-exec';
+import { MAX_EXEC_COMMAND_BYTES } from '../ssh/channel';
 import type { Env } from '../types';
 
-const COMMAND_MAX_LENGTH = 32 * 1024;
+const COMMAND_MAX_LENGTH = MAX_EXEC_COMMAND_BYTES;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MIN_TIMEOUT_MS = 5_000;
 const MAX_TIMEOUT_MS = 120_000;
@@ -36,19 +37,27 @@ export function parseExecRequest(body: Record<string, unknown>): { command: stri
 const count = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.round(value) : null);
 const flag = (value: unknown): boolean => value === true;
 const text = (value: unknown, max: number): string => (typeof value === 'string' ? value.slice(0, max) : '');
+/** 截断发生在传输块的边界上，末尾可能剩半行；去掉它，免得把半截内容当成完整的一行。 */
+const clipped = (value: unknown, truncated: boolean): { text: string; truncated: boolean } => {
+  const limit = EXEC_MAX_OUTPUT_BYTES;
+  let output = text(value, limit + 4);
+  const cut = truncated || output.length > limit;
+  if (output.length > limit) output = output.slice(0, limit);
+  if (cut && !output.endsWith('\n')) output = output.slice(0, output.lastIndexOf('\n') + 1);
+  return { text: output, truncated: cut };
+};
 
 /** DO 返回的结果按不可信输入重新校验；输出超出约定的上限时截断并打上标记。 */
 export function readHostExecResult(value: unknown): HostExecView {
   const raw = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
   const failureRaw = (raw.failure && typeof raw.failure === 'object' ? raw.failure : null) as Record<string, unknown> | null;
   const kind = typeof failureRaw?.kind === 'string' && FAILURE_KINDS.has(failureRaw.kind) ? failureRaw.kind : null;
-  const stdout = text(raw.stdout, EXEC_MAX_OUTPUT_BYTES * 2);
-  const stderr = text(raw.stderr, EXEC_MAX_OUTPUT_BYTES * 2);
+  const stdout = clipped(raw.stdout, flag(raw.stdoutTruncated));
+  const stderr = clipped(raw.stderr, flag(raw.stderrTruncated));
   return {
     exitCode: count(raw.exitCode), signal: text(raw.signal, 32) || null,
-    stdout: stdout.slice(0, EXEC_MAX_OUTPUT_BYTES), stderr: stderr.slice(0, EXEC_MAX_OUTPUT_BYTES),
-    stdoutTruncated: flag(raw.stdoutTruncated) || stdout.length > EXEC_MAX_OUTPUT_BYTES,
-    stderrTruncated: flag(raw.stderrTruncated) || stderr.length > EXEC_MAX_OUTPUT_BYTES,
+    stdout: stdout.text, stderr: stderr.text,
+    stdoutTruncated: stdout.truncated, stderrTruncated: stderr.truncated,
     durationMs: count(raw.durationMs) ?? 0, latencyMs: count(raw.latencyMs), connectMs: count(raw.connectMs),
     ...(kind ? { failure: { kind, ...(typeof failureRaw?.message === 'string' && failureRaw.message ? { message: failureRaw.message.replace(/[\r\n]+/g, ' ').slice(0, 200) } : {}) } } : {}),
   };

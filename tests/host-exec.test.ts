@@ -15,12 +15,12 @@ import { eligibility, describeFailure, formatBatchReport, riskyReasons, runWithC
 const bundle = await build({
   stdin: {
     contents: `export * from './src/accounts/hosts.ts'; export * from './src/accounts/http.ts'; export * from './src/accounts/crypto.ts';
-      export * from './src/accounts/host-exec.ts'; export * from './src/backend/host-exec.ts';`,
+      export * from './src/accounts/host-exec.ts'; export * from './src/backend/host-exec.ts'; export * from './src/ssh/channel.ts';`,
     resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts',
   },
   bundle: true, format: 'esm', platform: 'neutral', write: false,
 });
-const { hostsRoute, APIError, encryptHost, runHostExec, parseExecRequest, readHostExecResult, EXEC_MAX_OUTPUT_BYTES } =
+const { hostsRoute, APIError, encryptHost, runHostExec, parseExecRequest, readHostExecResult, EXEC_MAX_OUTPUT_BYTES, SSHChannel, MAX_EXEC_COMMAND_BYTES } =
   await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
 const KEY = Buffer.alloc(32, 21).toString('base64');
@@ -233,6 +233,38 @@ test('parseExecRequest 与 readHostExecResult 可单独使用', () => {
   assert.deepEqual(parseExecRequest({ command: 'true' }), { command: 'true', timeoutMs: 30_000 });
   assert.equal(readHostExecResult(null).exitCode, null);
   assert.equal(readHostExecResult('nope').durationMs, 0);
+});
+
+test('exec 请求允许换行和最长 32 KiB 的命令，仍拒绝空命令、NUL 与 CR', () => {
+  const channel = new SSHChannel();
+  // CHANNEL_OPEN_CONFIRMATION：类型、接收方通道、发送方通道、窗口、最大报文。
+  const confirmation = new Uint8Array(17);
+  confirmation[0] = 91;
+  new DataView(confirmation.buffer).setUint32(5, 7);
+  new DataView(confirmation.buffer).setUint32(13, 32768);
+  channel.handleOpenConfirmation(confirmation);
+  // 报文布局：类型、接收方通道、"exec"、要回复标记，然后是命令字符串（4 字节长度在前）。
+  const commandOf = (packet: Uint8Array) => new TextDecoder().decode(packet.subarray(18));
+  assert.equal(commandOf(channel.buildExecRequest('echo a\necho b')), 'echo a\necho b');
+  assert.equal(commandOf(channel.buildExecRequest('for i in 1 2; do\n  echo "$i"\ndone')), 'for i in 1 2; do\n  echo "$i"\ndone');
+  assert.equal(commandOf(channel.buildExecRequest('x'.repeat(MAX_EXEC_COMMAND_BYTES))).length, MAX_EXEC_COMMAND_BYTES);
+  assert.equal(MAX_EXEC_COMMAND_BYTES, 32 * 1024);
+  for (const invalid of ['', 'echo a\recho b', 'echo\0', 'x'.repeat(MAX_EXEC_COMMAND_BYTES + 1)]) {
+    assert.throws(() => channel.buildExecRequest(invalid), /Invalid SSH exec command/, JSON.stringify(invalid).slice(0, 40));
+  }
+});
+
+test('截断的输出去掉末尾的半行，没截断的输出原样保留', () => {
+  const base = { exitCode: 0, signal: null, stdoutTruncated: true, stderrTruncated: false, durationMs: 5, latencyMs: 1, connectMs: 2 };
+  assert.equal(readHostExecResult({ ...base, stdout: 'first\nsecond\nthird' }).stdout, 'first\nsecond\n');
+  assert.equal(readHostExecResult({ ...base, stdout: 'only one long line' }).stdout, '');
+  assert.equal(readHostExecResult({ ...base, stdout: 'first\nsecond\n' }).stdout, 'first\nsecond\n');
+  // 标记说没截断但内容超过上限：同样按截断处理。
+  const over = readHostExecResult({ ...base, stdoutTruncated: false, stderrTruncated: false, stdout: 'a'.repeat(EXEC_MAX_OUTPUT_BYTES + 50), stderr: 'b\n' });
+  assert.equal(over.stdout, '');
+  assert.equal(over.stdoutTruncated, true);
+  assert.equal(over.stderr, 'b\n');
+  assert.equal(readHostExecResult({ ...base, stdout: 'partial', stdoutTruncated: false }).stdout, 'partial');
 });
 
 test('前端纯逻辑：可执行判定、风险提醒、状态归类与失败文案', () => {

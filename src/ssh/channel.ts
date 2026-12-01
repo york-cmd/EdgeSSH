@@ -18,6 +18,8 @@ const EMPTY_TERMINAL_MODES_FIELD = encodeString(new Uint8Array([0]));
 const UINT32_MAX = 0xffffffff;
 const DEFAULT_WINDOW_SIZE = 2 * 1024 * 1024;
 const DEFAULT_MAX_PACKET_SIZE = 32 * 1024;
+/** exec 命令的字节上限，与连接消息里对 command 的校验保持一致。 */
+export const MAX_EXEC_COMMAND_BYTES = 32 * 1024;
 
 export interface ChannelDataChunk {
   source: Uint8Array;
@@ -164,7 +166,9 @@ export class SSHChannel {
 
   buildExecRequest(command: string): Uint8Array {
     const commandBytes = new TextEncoder().encode(command);
-    if (commandBytes.length === 0 || commandBytes.length > 4096 || /[\0\r\n]/.test(command)) {
+    // RFC 4254 对 exec 的 command 字符串没有换行限制，sshd 会把它原样交给登录 shell 的 -c，多行脚本因此可用。
+    // 只拒绝 NUL 与 CR：NUL 无法在 C 字符串里传递，CR 在命令里没有意义（接口层已把 CRLF 规范成 LF）。
+    if (commandBytes.length === 0 || commandBytes.length > MAX_EXEC_COMMAND_BYTES || /[\0\r]/.test(command)) {
       throw new Error('Invalid SSH exec command');
     }
     const commandField = encodeString(commandBytes);

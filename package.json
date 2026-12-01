@@ -17,6 +17,7 @@
     "deploy": "node --experimental-strip-types scripts/deploy.ts",
     "test:cli": "npm --prefix cli test",
     "test:cli:ssh": "node --test tests/cli-ssh.integration.mjs",
+    "test:exec:ssh": "node --test tests/host-exec.integration.mjs",
     "test:cli:production": "node scripts/test-cli-production.mjs"
   },
   "dependencies": {
