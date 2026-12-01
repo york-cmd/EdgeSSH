@@ -12,6 +12,18 @@ export interface HostSystemInfo {
   architecture: string;
 }
 
+/** 面板展示用的采集快照，由 Worker 侧探测后写入，浏览器只读。 */
+export interface HostStats {
+  cpuCores: number | null;
+  memTotalBytes: number | null;
+  diskTotalBytes: number | null;
+  diskFreeBytes: number | null;
+  latencyMs: number | null;
+  connectMs: number | null;
+  checkedAt: number;
+  error?: string;
+}
+
 export interface CloudHost {
   id: string;
   name: string;
@@ -27,12 +39,13 @@ export interface CloudHost {
   fingerprint: string;
   location: HostLocation | null;
   system: HostSystemInfo | null;
+  stats?: HostStats | null;
   hasCredential: boolean;
   updatedAt: number;
 }
 
 export interface Credentials { password?: string; privateKey?: string; keychainId?: string; keyPassphrase?: string }
-export type HostInput = Omit<CloudHost, 'id' | 'location' | 'system' | 'hasCredential' | 'updatedAt'> & Credentials;
+export type HostInput = Omit<CloudHost, 'id' | 'location' | 'system' | 'stats' | 'hasCredential' | 'updatedAt'> & Credentials;
 
 export class APIError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -65,6 +78,9 @@ export const refreshHostLocation = async (id: string): Promise<CloudHost> =>
   (await api<{ host: CloudHost }>(`/api/hosts/${id}/location`, 'POST')).host;
 export const updateHostSystem = async (id: string, system: HostSystemInfo): Promise<CloudHost> =>
   (await api<{ host: CloudHost }>(`/api/hosts/${id}/system`, 'POST', system)).host;
+/** 让 Worker 用已保存凭据探测一次延迟、核数、内存与根分区用量，返回更新后的主机。 */
+export const probeHostStats = async (id: string): Promise<CloudHost> =>
+  (await api<{ host: CloudHost }>(`/api/hosts/${id}/stats`, 'POST')).host;
 export const saveHost = async (input: HostInput, id?: string): Promise<CloudHost> =>
   (await api<{ host: CloudHost }>(id ? `/api/hosts/${id}` : '/api/hosts', id ? 'PUT' : 'POST', input)).host;
 export const removeHost = (id: string): Promise<{ ok: boolean }> => api(`/api/hosts/${id}`, 'DELETE');

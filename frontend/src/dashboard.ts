@@ -1,4 +1,4 @@
-import { api, saveHost, removeHost, refreshHostLocation, hostCredentials, type CloudHost, type HostInput } from './cloud-api';
+import { api, saveHost, removeHost, refreshHostLocation, hostCredentials, probeHostStats, type CloudHost, type HostInput } from './cloud-api';
 import type { HostGlobe } from './globe';
 import type { FilePage } from './file-page';
 import type { Snippets } from './snippets';
@@ -9,6 +9,7 @@ import { AgentCliPage } from './agent-cli-page';
 import { countryFlag } from './flags';
 import { systemIcon } from './os-icons';
 import { testConnection } from './connection-test';
+import { describeHostStats } from './host-stats';
 import './dashboard.css';
 
 interface DashboardActions {
@@ -44,6 +45,8 @@ export class Dashboard {
   private isHome = true;
   private paused = false;
   private authenticated = false;
+  /** 正在探测延迟与配置的主机 id，对应卡片显示进行中状态并禁用按钮。 */
+  private readonly probing = new Set<string>();
   private returnFocus?: HTMLElement;
   private readonly dialog: HTMLDialogElement;
   private readonly form: HTMLFormElement;
@@ -77,7 +80,7 @@ export class Dashboard {
               <div class="home-section-heading"><div><p class="home-eyebrow">YOUR INFRASTRUCTURE</p><h1 id="hosts-heading">我的主机</h1><p>安全保存，随处连接。</p></div><button class="home-button" data-add>＋ 添加主机</button></div>
               <div class="host-filters" id="host-filters" aria-label="按分组筛选"></div>
               <div id="host-list" class="host-list" aria-live="polite"><p class="home-empty">正在从云端加载主机…</p></div>
-              <div class="host-list-footer"><span id="host-total">0 台主机</span><button class="home-text-button" id="refresh-hosts">刷新列表 ↻</button></div>
+              <div class="host-list-footer"><span id="host-total">0 台主机</span><span class="host-list-actions"><button class="home-text-button" id="probe-hosts" title="逐台测量延迟并采集核数、内存与根分区用量">刷新延迟与配置 ↻</button><button class="home-text-button" id="refresh-hosts">刷新列表 ↻</button></span></div>
             </section>
             <section class="globe-pane" aria-labelledby="globe-heading">
               <div class="globe-heading"><p class="home-eyebrow">A SMALLER WORLD</p><h2 id="globe-heading">散布全球，<br><span>就在手边。</span></h2><p>点击国旗，即刻连接。</p></div>
@@ -147,6 +150,7 @@ export class Dashboard {
     this.dialog.addEventListener('close', () => { this.form.reset(); this.editing = undefined; this.returnFocus?.focus(); });
     this.get('#host-search').addEventListener('input', () => this.renderList());
     this.get('#refresh-hosts').addEventListener('click', () => void this.refresh());
+    this.get('#probe-hosts').addEventListener('click', () => void this.probeAll());
     this.get('#rail-overview').addEventListener('click', async () => {
       if (!this.actions.files.confirmLeave()) return;
       if (!this.isHome && !(await this.actions.leaveWorkspace())) return;
@@ -448,9 +452,79 @@ export class Dashboard {
           try { await removeHost(host.id); await this.refresh(); }
           catch (error) { this.notice(error instanceof Error ? error.message : '删除失败。'); remove.disabled = false; }
         });
-        row.append(symbol, copy, location, connect, edit, remove); list.append(row);
+        row.append(symbol, copy, this.statsElement(host), location, connect, edit, remove); list.append(row);
       }
     }
+  }
+
+  /** 卡片上的延迟与配置一行：没有数据时给出占位文字，探测中显示进行状态。 */
+  private statsElement(host: CloudHost): HTMLElement {
+    const stats = document.createElement('div');
+    stats.className = 'host-stats';
+    const loading = this.probing.has(host.id);
+    const segments = loading ? [] : describeHostStats(host.stats);
+    if (loading) {
+      const item = document.createElement('span'); item.className = 'host-stat is-loading';
+      item.textContent = '正在测量延迟并采集配置…';
+      stats.append(item);
+    } else if (!segments.length) {
+      const item = document.createElement('span'); item.className = 'host-stat is-empty';
+      item.textContent = '尚未测量延迟与配置';
+      stats.append(item);
+    }
+    for (const segment of segments) {
+      const item = document.createElement('span'); item.className = 'host-stat';
+      item.dataset.kind = segment.kind;
+      if (segment.tone) item.dataset.tone = segment.tone;
+      if (segment.title) item.title = segment.title;
+      item.textContent = segment.text;
+      if (segment.kind === 'disk' && segment.percent !== undefined) {
+        const meter = document.createElement('span'); meter.className = 'host-disk-meter';
+        meter.dataset.level = segment.percent >= 90 ? 'high' : 'normal';
+        const fill = document.createElement('span'); fill.style.width = `${Math.min(100, Math.max(0, segment.percent))}%`;
+        meter.append(fill); item.append(meter);
+      }
+      stats.append(item);
+    }
+    const refresh = document.createElement('button'); refresh.type = 'button'; refresh.className = 'host-stats-refresh';
+    refresh.innerHTML = icon('refresh'); refresh.title = '重新测量延迟并采集配置';
+    refresh.setAttribute('aria-label', `刷新 ${host.name} 的延迟与配置`);
+    refresh.disabled = loading;
+    refresh.addEventListener('click', () => void this.probeHost(host.id));
+    stats.append(refresh);
+    return stats;
+  }
+
+  private async probeHost(id: string): Promise<void> {
+    if (this.probing.has(id)) return;
+    const host = this.hosts.find((item) => item.id === id);
+    if (!host) return;
+    this.probing.add(id); this.renderList();
+    try {
+      const updated = await probeHostStats(id);
+      // 正常情况下服务端总会返回更新后的主机；形状不对时保留现有数据，不让一条坏响应清掉卡片。
+      if (updated?.id !== id) return;
+      this.setHosts(this.hosts.map((item) => item.id === id ? updated : item));
+      // 连得上但只拿到部分数据时原因直接显示在卡片上；完全连不上才额外提示。
+      if (updated.stats?.error && updated.stats.latencyMs === null) this.notice(`${host.name}：${updated.stats.error}`);
+    } catch (error) {
+      this.notice(`${host.name}：无法获取延迟与配置，${error instanceof Error ? error.message : '请稍后重试。'}`);
+    } finally {
+      this.probing.delete(id); this.renderList();
+    }
+  }
+
+  /** 逐台刷新全部主机；并发压到两台，避免同时向大量服务器发起登录。 */
+  private async probeAll(): Promise<void> {
+    const button = this.get<HTMLButtonElement>('#probe-hosts');
+    if (button.disabled) return;
+    button.disabled = true;
+    const queue = this.hosts.map((host) => host.id);
+    const worker = async (): Promise<void> => {
+      while (queue.length) await this.probeHost(queue.shift()!);
+    };
+    try { await Promise.all([worker(), worker()]); }
+    finally { button.disabled = false; }
   }
 
   private async refreshLocation(host: CloudHost, button: HTMLButtonElement): Promise<void> {
@@ -587,8 +661,10 @@ export class Dashboard {
       if (passphrase || input.privateKey !== undefined) input.keyPassphrase = passphrase;
     }
     try {
-      await saveHost(input, this.editing?.id);
+      const saved = await saveHost(input, this.editing?.id);
       this.dialog.close(); await this.refresh();
+      // 新主机或改过地址的主机还没有采集结果，保存后立即测一次，不必再手动点刷新。
+      if (!saved.stats) void this.probeHost(saved.id);
     } catch (error) {
       this.get('#host-form-error').textContent = error instanceof Error ? error.message : '保存失败。';
       this.get('#host-form-error').hidden = false;

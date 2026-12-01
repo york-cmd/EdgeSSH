@@ -6,6 +6,8 @@ import { SSHSession, SSHAuthDefectError } from './session';
 import { SSHAuth } from '../ssh/auth';
 import { readKeychainKey } from '../accounts/keychain';
 import { APIError } from '../accounts/http';
+import { runHostStatsProbe, type ProbeDialResult } from './host-stats-probe';
+import { execWithSession } from './host-stats-session';
 import { ForwardingState } from '../forwarding/state';
 import { FORWARD_RETENTION_MS, previewError } from '../forwarding/security';
 
@@ -79,6 +81,18 @@ export class SSHSessionDO implements DurableObject {
         return Response.json(await SSHAuth.publicKeyInfo(privateKey, passphrase));
       } catch (error) {
         return Response.json({ error: error instanceof Error ? error.message : 'Invalid private key' }, { status: 400 });
+      }
+    }
+    // 面板采集：用已保存凭据做一次性的 exec 探测。不签发票据、不创建浏览器会话，也不写入对象存储。
+    if (url.pathname === '/probe' && request.method === 'POST') {
+      try {
+        const { hostId } = await request.json<{ hostId?: unknown }>();
+        if (typeof hostId !== 'string') throw new APIError('主机不存在。', 404);
+        return Response.json(await runHostStatsProbe(this.env, accountId, hostId, {
+          dial: (addresses, port) => this.dialVerifiedAddress(addresses, port), exec: execWithSession,
+        }));
+      } catch (error) {
+        return Response.json({ error: error instanceof Error ? error.message : 'Probe failed' }, { status: error instanceof APIError ? error.status : 500 });
       }
     }
     if (url.pathname === '/ticket' && request.method === 'POST') {
@@ -481,6 +495,13 @@ export class SSHSessionDO implements DurableObject {
       }
     }
     throw lastError;
+  }
+
+  /** 探测用的拨号：与浏览器连接走同一套地址校验与超时，并记录 TCP 建连耗时作为延迟。 */
+  private async dialVerifiedAddress(addresses: string[], port: number): Promise<ProbeDialResult> {
+    const started = Date.now();
+    const socket = await this.openVerifiedAddress(addresses, port, { cancelled: false, closedSockets: new WeakSet() });
+    return { socket, latencyMs: Date.now() - started };
   }
 
   private reject(ws: WebSocket, message: string, retryable = true): void {
