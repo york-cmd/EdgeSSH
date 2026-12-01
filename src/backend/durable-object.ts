@@ -7,6 +7,7 @@ import { SSHAuth } from '../ssh/auth';
 import { readKeychainKey } from '../accounts/keychain';
 import { APIError } from '../accounts/http';
 import { runHostStatsProbe, type ProbeDialResult } from './host-stats-probe';
+import { runHostExec, EXEC_MAX_OUTPUT_BYTES, type ProbeDependencies } from './host-exec';
 import { execWithSession } from './host-stats-session';
 import { ForwardingState } from '../forwarding/state';
 import { FORWARD_RETENTION_MS, previewError } from '../forwarding/security';
@@ -88,11 +89,22 @@ export class SSHSessionDO implements DurableObject {
       try {
         const { hostId } = await request.json<{ hostId?: unknown }>();
         if (typeof hostId !== 'string') throw new APIError('主机不存在。', 404);
-        return Response.json(await runHostStatsProbe(this.env, accountId, hostId, {
-          dial: (addresses, port) => this.dialVerifiedAddress(addresses, port), exec: execWithSession,
-        }));
+        return Response.json(await runHostStatsProbe(this.env, accountId, hostId, this.probeDependencies()));
       } catch (error) {
         return Response.json({ error: error instanceof Error ? error.message : 'Probe failed' }, { status: error instanceof APIError ? error.status : 500 });
+      }
+    }
+    // 批量执行：同样是一次性的 exec 会话，但执行调用方给定的命令；主机必须已记录指纹。
+    if (url.pathname === '/exec' && request.method === 'POST') {
+      try {
+        const body = await request.json<{ hostId?: unknown; command?: unknown; timeoutMs?: unknown }>();
+        if (typeof body.hostId !== 'string' || typeof body.command !== 'string' || typeof body.timeoutMs !== 'number') throw new APIError('批量执行请求无效。', 400);
+        const result = await runHostExec(this.env, accountId, body.hostId, {
+          command: body.command, timeoutMs: body.timeoutMs, requirePinnedHostKey: true, allowLatencyOnly: false, maxOutputBytes: EXEC_MAX_OUTPUT_BYTES,
+        }, this.probeDependencies());
+        return Response.json({ result });
+      } catch (error) {
+        return Response.json({ error: error instanceof Error ? error.message : 'Exec failed' }, { status: error instanceof APIError ? error.status : 500 });
       }
     }
     if (url.pathname === '/ticket' && request.method === 'POST') {
@@ -495,6 +507,11 @@ export class SSHSessionDO implements DurableObject {
       }
     }
     throw lastError;
+  }
+
+  /** 面板采集与批量执行共用的一套拨号与会话实现。 */
+  private probeDependencies(): ProbeDependencies {
+    return { dial: (addresses, port) => this.dialVerifiedAddress(addresses, port), exec: execWithSession };
   }
 
   /** 探测用的拨号：与浏览器连接走同一套地址校验与超时，并记录 TCP 建连耗时作为延迟。 */

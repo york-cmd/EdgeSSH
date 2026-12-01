@@ -6,6 +6,8 @@ import type { SystemInfo } from '../backend/system-info';
 import { readKeychainKey } from './keychain';
 import { refreshHostStats } from './host-stats';
 import type { HostStats } from '../backend/host-stats';
+import { cleanNote, touchHost, updateHostMeta } from './host-meta';
+import { execHost } from './host-exec';
 
 export interface HostPayload {
   name: string;
@@ -27,6 +29,11 @@ export interface HostPayload {
   system?: SystemInfo | null;
   // 面板展示的延迟与配置快照，由服务端探测写入，浏览器不能直接提交。
   stats?: HostStats | null;
+  favorite?: boolean;
+  note?: string;
+  // 连接记录由浏览器在连接前上报（touch），用于「最近」「常用」视图；换了地址就重新计数。
+  lastConnectedAt?: number | null;
+  connectLog?: number[];
 }
 interface HostRow { id: string; encrypted_payload: string; updated_at: number }
 
@@ -86,6 +93,8 @@ function validate(body: Record<string, unknown>, previous?: HostPayload): HostPa
   if (connection.port === 25) throw new APIError('不支持端口 25。');
   const encoding = text(body, 'encoding', 20, 'utf-8');
   if (!['utf-8', 'gb18030', 'big5'].includes(encoding.toLowerCase())) throw new APIError('不支持此终端编码。');
+  const note = cleanNote(body.note);
+  const sameHost = previous?.host === connection.host;
   return {
     name: text(body, 'name', 80, connection.host).trim() || connection.host,
     group: text(body, 'group', 40, '个人').trim() || '个人',
@@ -96,14 +105,19 @@ function validate(body: Record<string, unknown>, previous?: HostPayload): HostPa
     initialCommand: text(body, 'initialCommand', 4096), termType: connection.term,
     encoding, fingerprint: connection.expectedFingerprint ?? '', location: previous?.location ?? null,
     locationCheckedAt: previous?.locationCheckedAt,
-    system: previous?.host === connection.host ? previous.system ?? null : null,
+    system: sameHost ? previous.system ?? null : null,
     // 换了地址，旧的延迟与配置就不再属于这台主机；只改凭据或显示名时保留。
-    stats: previous?.host === connection.host ? previous.stats ?? null : null,
+    stats: sameHost ? previous.stats ?? null : null,
+    // 备注未提交时沿用旧值；连接记录属于原来的那台服务器，换地址后清零。
+    note: note === undefined ? previous?.note : note,
+    favorite: typeof body.favorite === 'boolean' ? body.favorite : previous?.favorite,
+    lastConnectedAt: sameHost ? previous?.lastConnectedAt ?? null : null,
+    connectLog: sameHost ? previous?.connectLog : undefined,
   };
 }
 
 export async function hostsRoute(request: Request, env: Env, accountId: string, pathname: string): Promise<Response> {
-  const match = /^\/api\/hosts(?:\/([a-f0-9-]{36})(?:\/(credentials|location|system|stats))?)?$/.exec(pathname);
+  const match = /^\/api\/hosts(?:\/([a-f0-9-]{36})(?:\/(credentials|location|system|stats|meta|touch|exec))?)?$/.exec(pathname);
   if (!match) throw new APIError('接口不存在。', 404);
   const [, id, action] = match;
   if (!id && request.method === 'GET') {
@@ -146,6 +160,13 @@ export async function hostsRoute(request: Request, env: Env, accountId: string, 
       const updated = await refreshHostStats(previous, env, accountId, id);
       return json({ host: metadata(id, updated, previousRow.updated_at) });
     }
+    if (action === 'meta' && request.method === 'POST') {
+      return json({ host: metadata(id, await updateHostMeta(previous, request, env, accountId, id), previousRow.updated_at) });
+    }
+    if (action === 'touch' && request.method === 'POST') {
+      return json({ host: metadata(id, await touchHost(previous, env, accountId, id), previousRow.updated_at) });
+    }
+    if (action === 'exec' && request.method === 'POST') return execHost(request, env, accountId, id);
     if (action === 'location' && request.method === 'POST') {
       await refreshLocation(previous);
       const encrypted = await encryptHost(previous, env.ENCRYPTION_KEY, accountId, id);
