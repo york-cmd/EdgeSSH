@@ -1,4 +1,4 @@
-import { api, saveHost, removeHost, refreshHostLocation, hostCredentials, probeHostStats, type CloudHost, type HostInput } from './cloud-api';
+import { api, saveHost, removeHost, refreshHostLocation, hostCredentials, probeHostStats, setHostMeta, touchHost, type CloudHost, type HostInput } from './cloud-api';
 import type { HostGlobe } from './globe';
 import type { FilePage } from './file-page';
 import type { Snippets } from './snippets';
@@ -10,6 +10,7 @@ import { countryFlag } from './flags';
 import { systemIcon } from './os-icons';
 import { testConnection } from './connection-test';
 import { describeHostStats } from './host-stats';
+import { HOST_VIEWS, matchesHostView, sortForHostView, type HostView } from './host-views';
 import './dashboard.css';
 
 interface DashboardActions {
@@ -32,6 +33,8 @@ const icons = {
   shield: '<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6Z"/><path d="m8 12 3 3 5-6"/>',
   search: '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+  star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+  note: '<path d="M15 3h6v6"/><path d="M21 3 12 12"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
 };
 function icon(name: keyof typeof icons): string { return `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`; }
 
@@ -39,6 +42,8 @@ export class Dashboard {
   readonly root = document.createElement('section');
   private hosts: CloudHost[] = [];
   private group = '';
+  /** 快捷视图：全部按分组浏览，其余三个按各自的口径平铺。 */
+  private view: HostView = 'all';
   private globe?: HostGlobe;
   private editing?: CloudHost;
   private busy = false;
@@ -112,6 +117,7 @@ export class Dashboard {
             <label class="wide" id="cloud-key-file-field" hidden>私钥文件<input name="privateKeyFile" type="file" accept=".pem,.key,.openssh,text/plain"></label>
             <label class="wide" id="cloud-keychain-field" hidden>已有密钥<select name="keychainId"><option value="">选择密钥</option></select></label>
             <label class="wide" id="cloud-key-passphrase-field" hidden>私钥口令<input name="keyPassphrase" type="password" maxlength="1024" autocomplete="off"><small class="credential-help">私钥带口令时填写，与凭据一起加密保存；未加密则留空。</small></label>
+            <label class="wide">备注<textarea name="note" rows="2" maxlength="1000" placeholder="可选，例如用途、负责人、注意事项。会显示在主机卡片上，也能被搜索到。"></textarea></label>
           </div>
           <details class="host-advanced"><summary>高级设置</summary><div class="host-form-grid">
             <label class="wide">主机指纹<input name="fingerprint" placeholder="SHA256:…，首次连接时确认" maxlength="128"></label>
@@ -385,6 +391,19 @@ export class Dashboard {
 
   private renderFilters(): void {
     const root = this.get('#host-filters'); root.replaceChildren();
+    const views = document.createElement('span'); views.className = 'host-views';
+    views.setAttribute('role', 'group'); views.setAttribute('aria-label', '快捷视图');
+    for (const view of HOST_VIEWS) {
+      const button = document.createElement('button'); button.type = 'button';
+      button.className = `host-view${this.view === view.id ? ' active' : ''}`;
+      button.setAttribute('aria-pressed', String(this.view === view.id));
+      button.title = view.hint; button.textContent = view.label;
+      button.addEventListener('click', () => { this.view = view.id; this.renderFilters(); this.renderList(); });
+      views.append(button);
+    }
+    root.append(views);
+    // 收藏、最近、常用各自平铺，不再叠加分组筛选。
+    if (this.view !== 'all') return;
     for (const group of ['', ...new Set(this.hosts.map((host) => host.group))]) {
       const button = document.createElement('button'); button.type = 'button';
       button.className = this.group === group ? 'active' : '';
@@ -397,20 +416,31 @@ export class Dashboard {
 
   private renderList(): void {
     const query = this.get<HTMLInputElement>('#host-search').value.trim().toLowerCase();
-    const hosts = this.hosts.filter((host) => (!this.group || host.group === this.group)
-      && [host.name, host.host, host.username, host.group, host.location?.city ?? ''].join(' ').toLowerCase().includes(query));
+    const now = Date.now();
+    const quick = this.view !== 'all';
+    const inView = this.hosts.filter((host) => matchesHostView(host, this.view, now)
+      && (quick || !this.group || host.group === this.group)
+      && [host.name, host.host, host.username, host.group, host.note ?? '', host.location?.city ?? ''].join(' ').toLowerCase().includes(query));
+    const hosts = sortForHostView(inView, this.view, now);
     const list = this.get('#host-list'); list.replaceChildren();
     if (!hosts.length) {
       const empty = document.createElement('div'); empty.className = 'home-empty';
       empty.innerHTML = `${icon('server')}<strong></strong><p></p>`;
-      empty.querySelector('strong')!.textContent = this.hosts.length ? '没有匹配的主机' : '从你的第一台服务器开始';
-      empty.querySelector('p')!.textContent = this.hosts.length ? '试试其他名称、分组或 IP 地址。' : '添加主机后，它会出现在列表与地球上。';
+      const view = HOST_VIEWS.find((item) => item.id === this.view)!;
+      empty.querySelector('strong')!.textContent = this.hosts.length ? (quick && !query ? view.empty : '没有匹配的主机') : '从你的第一台服务器开始';
+      empty.querySelector('p')!.textContent = this.hosts.length ? (quick && !query ? view.hint : '试试其他名称、分组、IP 地址或备注。') : '添加主机后，它会出现在列表与地球上。';
       list.append(empty); return;
     }
-    for (const group of new Set(hosts.map((host) => host.group))) {
-      const heading = document.createElement('h3'); heading.className = 'host-group-heading';
-      heading.textContent = `${group} · ${hosts.filter((host) => host.group === group).length}`; list.append(heading);
-      for (const host of hosts.filter((host) => host.group === group)) {
+    // 快捷视图平铺；「全部」按分组分段并带分组标题。
+    const sections: Array<[string, CloudHost[]]> = quick
+      ? [['', hosts]]
+      : [...new Set(hosts.map((host) => host.group))].map((group) => [group, hosts.filter((host) => host.group === group)]);
+    for (const [group, items] of sections) {
+      if (group) {
+        const heading = document.createElement('h3'); heading.className = 'host-group-heading';
+        heading.textContent = `${group} · ${items.length}`; list.append(heading);
+      }
+      for (const host of items) {
         const row = document.createElement('article'); row.className = 'host-row';
         const symbol = document.createElement('span'); symbol.className = 'host-symbol';
         symbol.innerHTML = systemIcon(host.system, icon('server'));
@@ -421,9 +451,22 @@ export class Dashboard {
         symbol.setAttribute('role', 'img');
         symbol.setAttribute('aria-label', systemLabel);
         const copy = document.createElement('div'); copy.className = 'host-copy';
+        const title = document.createElement('div'); title.className = 'host-title';
         const name = document.createElement('strong'); name.textContent = host.name;
+        const favorite = document.createElement('button'); favorite.type = 'button';
+        favorite.className = `host-favorite${host.favorite ? ' active' : ''}`;
+        favorite.innerHTML = icon('star');
+        favorite.setAttribute('aria-pressed', String(host.favorite === true));
+        favorite.setAttribute('aria-label', `${host.favorite ? '取消收藏' : '收藏'} ${host.name}`);
+        favorite.title = host.favorite ? '取消收藏' : '收藏';
+        favorite.addEventListener('click', () => void this.toggleFavorite(host, favorite));
+        title.append(name, favorite);
         const address = document.createElement('span'); address.textContent = `${host.username}@${host.host}:${host.port}`; address.title = address.textContent;
-        copy.append(name, address);
+        copy.append(title, address);
+        if (host.note) {
+          const note = document.createElement('span'); note.className = 'host-note'; note.textContent = host.note; note.title = host.note;
+          copy.append(note);
+        }
         const location = document.createElement('span'); location.className = 'host-location';
         const locationText = document.createElement('span'); locationText.className = 'host-location-text';
         if (host.location) {
@@ -547,9 +590,30 @@ export class Dashboard {
     if (this.busy) return;
     this.busy = true; this.root.setAttribute('aria-busy', 'true');
     this.notice(`正在读取 ${host.name} 的连接凭据…`);
+    // 上报一次连接，供「最近」「常用」视图使用；失败不影响连接。
+    void this.touch(host);
     try { await this.actions.connect(host); this.openWorkspace(); this.get('#home-notice').hidden = true; }
     catch (error) { this.notice(error instanceof Error ? error.message : '连接准备失败。'); }
     finally { this.busy = false; this.root.removeAttribute('aria-busy'); }
+  }
+
+  private async toggleFavorite(host: CloudHost, button: HTMLButtonElement): Promise<void> {
+    button.disabled = true;
+    try {
+      const updated = await setHostMeta(host.id, { favorite: !host.favorite });
+      if (updated.id === host.id) this.setHosts(this.hosts.map((item) => item.id === host.id ? updated : item));
+    } catch (error) {
+      this.notice(error instanceof Error ? error.message : '收藏状态保存失败。');
+      button.disabled = false;
+    }
+  }
+
+  private async touch(host: CloudHost): Promise<void> {
+    try {
+      const updated = await touchHost(host.id);
+      // 回到总览时再反映即可，这里不重绘列表，避免打断正在建立的连接。
+      if (updated.id === host.id) this.hosts = this.hosts.map((item) => item.id === host.id ? updated : item);
+    } catch { /* 连接记录只是辅助视图，上报失败静默忽略 */ }
   }
 
   private openEditor(host?: CloudHost): void {
@@ -561,6 +625,7 @@ export class Dashboard {
     for (const name of ['name', 'group', 'host', 'port', 'username', 'authMethod', 'fingerprint', 'initialCommand', 'termType', 'encoding'] as const) {
       if (host) this.field(name).value = String(host[name]);
     }
+    this.field('note').value = host?.note ?? '';
     if (host?.keychainId) this.field('authMethod').value = 'keychain';
     fillKeychainSelect(this.field('keychainId') as HTMLSelectElement, this.actions.keychain.keys, host?.keychainId ?? '');
     this.root.querySelectorAll('.credential-help').forEach((node) => { node.textContent = host ? '留空保留已保存的凭据；切换认证方式时需填写新凭据。' : '凭据仅由 Worker 加密后存入 D1。'; });
@@ -649,6 +714,7 @@ export class Dashboard {
       name: value('name'), group: value('group'), host: value('host').trim(), port: Number(value('port')),
       username: value('username').trim(), authMethod: value('authMethod') === 'password' ? 'password' : 'publickey',
       fingerprint: value('fingerprint').trim(), initialCommand: value('initialCommand'), termType: value('termType'), encoding: value('encoding'),
+      note: value('note'),
     };
     if (value('authMethod') === 'keychain') input.keychainId = value('keychainId');
     else {

@@ -18,8 +18,8 @@ async function fixture(page: Page, empty = false) {
     const path = new URL(route.request().url()).pathname;
     const method = route.request().method();
     const body = route.request().postDataJSON();
-    // 保存主机后的自动采集不是资料写入，不记入 writes。
-    if (method !== 'GET' && !path.endsWith('/stats')) writes.push({ path, method, body });
+    // 保存主机后的自动采集与连接前的上报不是资料写入，不记入 writes。
+    if (method !== 'GET' && !/\/(stats|touch)$/.test(path)) writes.push({ path, method, body });
     if (path === '/api/auth/me') return route.fulfill({ json: { account: { username: 'Administrator' }, provider: 'cloudflare' } });
     if (path === '/api/keychain' && method === 'GET') return route.fulfill({ json: { keys } });
     if (path === '/api/keychain/generate') return route.fulfill({ json: generated });
@@ -29,7 +29,7 @@ async function fixture(page: Page, empty = false) {
       const updated = { ...key, name: body.name }; keys = [updated]; return route.fulfill({ json: { key: updated } });
     }
     if (path.endsWith('/credentials')) return route.fulfill({ json: { keychainId: keyId } });
-    if (path.endsWith('/stats')) return route.fulfill({ json: { host: hosts[0] } });
+    if (/\/(stats|touch)$/.test(path)) return route.fulfill({ json: { host: hosts[0] } });
     if (path === '/api/hosts' && method === 'GET') return route.fulfill({ json: { hosts } });
     if (path.startsWith('/api/hosts') && body) { const host = { ...savedHost, ...body }; hosts = [host]; return route.fulfill({ json: { host } }); }
     if (path === '/api/session') return route.fulfill({ json: { ticket: 'test-ticket', sessionId: crypto.randomUUID() } });

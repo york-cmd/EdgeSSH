@@ -80,6 +80,20 @@ body[data-view='dashboard'] { overflow-y: auto; background: var(--home-bg); }
 .host-copy { min-width: 0; }
 .host-copy strong { display: block; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .host-copy > span { display: block; font-size: 12px; color: var(--home-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; font-family: var(--home-mono); }
+/* 标题行：名称 + 星标；备注最多显示两行，点击「编辑」修改。 */
+.host-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.host-title strong { min-width: 0; }
+#dashboard .host-favorite { display: grid; place-items: center; flex: 0 0 auto; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: transparent; color: var(--home-muted); opacity: .6; }
+#dashboard .host-favorite svg { width: 14px; height: 14px; }
+#dashboard .host-favorite:hover, #dashboard .host-favorite:focus-visible { opacity: 1; color: var(--home-accent-hover); background: var(--home-accent-soft); }
+#dashboard .host-favorite.active { opacity: 1; color: var(--home-accent); }
+#dashboard .host-favorite.active svg { fill: currentColor; }
+.host-copy > .host-note { font-family: var(--home-font); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+/* 快捷视图单独占一行，用胶囊按钮区别于下面的分组页签。 */
+.host-views { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+#dashboard .host-filters .host-view { padding: 4px 12px; border: 1px solid var(--home-line); border-radius: 999px; background: var(--home-surface); color: var(--home-muted); font-size: 12px; }
+#dashboard .host-filters .host-view:hover { color: var(--home-ink); border-color: var(--home-accent); }
+#dashboard .host-filters .host-view.active { color: #fff; background: var(--home-accent); border-color: var(--home-accent); }
 /* 延迟与配置占卡片第二行，从名称所在列一直铺到行尾，不挤占地址列。 */
 .host-stats { grid-column: 2 / -1; grid-row: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-width: 0; margin-top: 6px; font-size: 12px; color: var(--home-muted); }
 .host-stat { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
