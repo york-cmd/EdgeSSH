@@ -18,6 +18,9 @@
     "test:cli": "npm --prefix cli test",
     "test:cli:ssh": "node --test tests/cli-ssh.integration.mjs",
     "test:exec:ssh": "node --test tests/host-exec.integration.mjs",
+    "test:key-login:ssh": "node --test tests/host-key-login.integration.mjs",
+    "fetch:sshd-debs": "node tests/sshd-debs-fetch.mjs",
+    "test:hardening:container": "node tests/sshd-hardening.container.mjs",
     "test:cli:production": "node scripts/test-cli-production.mjs"
   },
   "dependencies": {

@@ -8,6 +8,7 @@ import { refreshHostStats } from './host-stats';
 import type { HostStats } from '../backend/host-stats';
 import { cleanNote, touchHost, updateHostMeta } from './host-meta';
 import { execHost } from './host-exec';
+import { switchToKeyLogin } from './host-key-login';
 
 export interface HostPayload {
   name: string;
@@ -34,6 +35,8 @@ export interface HostPayload {
   // 连接记录由浏览器在连接前上报（touch），用于「最近」「常用」视图；换了地址就重新计数。
   lastConnectedAt?: number | null;
   connectLog?: number[];
+  // 关闭过这台服务器密码登录的时间；由「切换为密钥登录」在验证通过后写入。
+  passwordLoginDisabledAt?: number | null;
 }
 interface HostRow { id: string; encrypted_payload: string; updated_at: number }
 
@@ -117,7 +120,7 @@ function validate(body: Record<string, unknown>, previous?: HostPayload): HostPa
 }
 
 export async function hostsRoute(request: Request, env: Env, accountId: string, pathname: string): Promise<Response> {
-  const match = /^\/api\/hosts(?:\/([a-f0-9-]{36})(?:\/(credentials|location|system|stats|meta|touch|exec))?)?$/.exec(pathname);
+  const match = /^\/api\/hosts(?:\/([a-f0-9-]{36})(?:\/(credentials|location|system|stats|meta|touch|exec|key-login))?)?$/.exec(pathname);
   if (!match) throw new APIError('接口不存在。', 404);
   const [, id, action] = match;
   if (!id && request.method === 'GET') {
@@ -167,6 +170,12 @@ export async function hostsRoute(request: Request, env: Env, accountId: string, 
       return json({ host: metadata(id, await touchHost(previous, env, accountId, id), previousRow.updated_at) });
     }
     if (action === 'exec' && request.method === 'POST') return execHost(request, env, accountId, id);
+    if (action === 'key-login' && request.method === 'POST') {
+      // 部署公钥 → 用新密钥验证 →（可选）关闭密码登录，全部通过才改写记录并删除保存的密码。
+      const outcome = await switchToKeyLogin(previous, request, env, accountId, id);
+      const { payload, ...report } = outcome;
+      return json({ ...report, host: metadata(id, payload, previousRow.updated_at) });
+    }
     if (action === 'location' && request.method === 'POST') {
       await refreshLocation(previous);
       const encrypted = await encryptHost(previous, env.ENCRYPTION_KEY, accountId, id);
