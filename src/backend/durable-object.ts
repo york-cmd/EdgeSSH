@@ -7,7 +7,7 @@ import { SSHAuth } from '../ssh/auth';
 import { readKeychainKey } from '../accounts/keychain';
 import { APIError } from '../accounts/http';
 import { runHostStatsProbe, type ProbeDialResult } from './host-stats-probe';
-import { runHostExec, EXEC_MAX_OUTPUT_BYTES, type ProbeDependencies } from './host-exec';
+import { runHostExec, EXEC_MAX_OUTPUT_BYTES, type HostExecOptions, type ProbeDependencies } from './host-exec';
 import { execWithSession } from './host-stats-session';
 import { ForwardingState } from '../forwarding/state';
 import { FORWARD_RETENTION_MS, previewError } from '../forwarding/security';
@@ -95,12 +95,21 @@ export class SSHSessionDO implements DurableObject {
       }
     }
     // 批量执行：同样是一次性的 exec 会话，但执行调用方给定的命令；主机必须已记录指纹。
+    // credential 让「切换为密钥登录」用另一套凭据登录做验证，只接受密钥链引用或「用保存的密码」，不传私钥明文。
     if (url.pathname === '/exec' && request.method === 'POST') {
       try {
-        const body = await request.json<{ hostId?: unknown; command?: unknown; timeoutMs?: unknown }>();
+        const body = await request.json<{ hostId?: unknown; command?: unknown; timeoutMs?: unknown; credential?: unknown }>();
         if (typeof body.hostId !== 'string' || typeof body.command !== 'string' || typeof body.timeoutMs !== 'number') throw new APIError('批量执行请求无效。', 400);
+        let credential: HostExecOptions['credential'];
+        if (body.credential !== undefined) {
+          const value = body.credential as Record<string, unknown>;
+          if (value && typeof value === 'object' && Object.keys(value).length === 1 && typeof value.keychainId === 'string' && SFTP_ATTACH_TOKEN_PATTERN.test(value.keychainId)) credential = { keychainId: value.keychainId };
+          else if (value && typeof value === 'object' && Object.keys(value).length === 1 && value.usePassword === true) credential = { usePassword: true };
+          else throw new APIError('执行请求无效。', 400);
+        }
         const result = await runHostExec(this.env, accountId, body.hostId, {
           command: body.command, timeoutMs: body.timeoutMs, requirePinnedHostKey: true, allowLatencyOnly: false, maxOutputBytes: EXEC_MAX_OUTPUT_BYTES,
+          ...(credential ? { credential } : {}),
         }, this.probeDependencies());
         return Response.json({ result });
       } catch (error) {

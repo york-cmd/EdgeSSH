@@ -35,6 +35,19 @@ export interface HostExecOptions {
   allowLatencyOnly: boolean;
   /** stdout、stderr 各自保留的上限（字节），超出部分丢弃并标记 truncated。 */
   maxOutputBytes: number;
+  /**
+   * 不用主机保存的凭据，临时换一套登录：keychainId 指向密钥链里的一把钥匙，usePassword 用主机保存的密码。
+   * 用于「用新密钥验证能登录」和「确认密码登录已经被拒绝」这类检查。
+   */
+  credential?: { keychainId: string } | { usePassword: true };
+}
+
+/** 把凭据覆盖应用到主机记录上，得到一份只用于本次连接的副本。 */
+function withCredential(payload: HostPayload, credential: HostExecOptions['credential']): HostPayload {
+  if (!credential) return payload;
+  return 'keychainId' in credential
+    ? { ...payload, authMethod: 'publickey', keychainId: credential.keychainId, password: undefined, privateKey: undefined, keyPassphrase: undefined }
+    : { ...payload, authMethod: 'password', password: payload.password, privateKey: undefined, keychainId: undefined, keyPassphrase: undefined };
 }
 
 /** 连接或认证阶段的失败分类；调用方按场景换成给用户看的文字。 */
@@ -125,7 +138,7 @@ export async function runHostExec(env: Env, accountId: string, hostId: string, o
   }
   let config: SSHConnectionConfig | null;
   try {
-    config = buildHostExecConfig(payload, options.command ?? 'true', options.timeoutMs);
+    config = buildHostExecConfig(withCredential(payload, options.credential), options.command ?? 'true', options.timeoutMs);
     if (config?.keychainId) {
       // 与浏览器连接一致：密钥由 Worker 按引用取回，口令以密钥链里保存的为缺省值。
       const entry = await readKeychainKey(env, accountId, config.keychainId);

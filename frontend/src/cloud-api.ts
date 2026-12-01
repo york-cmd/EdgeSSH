@@ -46,12 +46,14 @@ export interface CloudHost {
   /** 最近一次连接与近期连接时间戳，由浏览器在连接前上报（touch）。 */
   lastConnectedAt?: number | null;
   connectLog?: number[];
+  /** 「切换为密钥登录」时顺带关闭了服务器密码登录的时间。 */
+  passwordLoginDisabledAt?: number | null;
   hasCredential: boolean;
   updatedAt: number;
 }
 
 export interface Credentials { password?: string; privateKey?: string; keychainId?: string; keyPassphrase?: string }
-export type HostInput = Omit<CloudHost, 'id' | 'location' | 'system' | 'stats' | 'favorite' | 'lastConnectedAt' | 'connectLog' | 'hasCredential' | 'updatedAt'> & Credentials;
+export type HostInput = Omit<CloudHost, 'id' | 'location' | 'system' | 'stats' | 'favorite' | 'lastConnectedAt' | 'connectLog' | 'passwordLoginDisabledAt' | 'hasCredential' | 'updatedAt'> & Credentials;
 
 export class APIError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -96,6 +98,17 @@ export const touchHost = async (id: string): Promise<CloudHost> =>
 /** 让 Worker 用已保存凭据以非交互方式执行一条命令；连不上、认证失败等放在结果的 failure 里。 */
 export const execHost = async (id: string, command: string, timeoutMs: number): Promise<ExecResult> =>
   (await api<{ result: ExecResult }>(`/api/hosts/${id}/exec`, 'POST', { command, timeoutMs })).result;
+/** 「切换为密钥登录」的报告。失败时 switched 为 false、host 未改动，error 说明卡在哪一步。 */
+export interface KeyLoginReport {
+  switched: boolean;
+  passwordLoginDisabled: boolean;
+  steps: Array<{ step: string; ok: boolean; message?: string }>;
+  error?: string;
+  host: CloudHost;
+  key?: { id: string; name: string; publicKey: string };
+}
+export const switchToKeyLogin = async (id: string, options: { keychainId?: string; disablePasswordLogin: boolean }): Promise<KeyLoginReport> =>
+  api<KeyLoginReport>(`/api/hosts/${id}/key-login`, 'POST', options);
 export const saveHost = async (input: HostInput, id?: string): Promise<CloudHost> =>
   (await api<{ host: CloudHost }>(id ? `/api/hosts/${id}` : '/api/hosts', id ? 'PUT' : 'POST', input)).host;
 export const removeHost = (id: string): Promise<{ ok: boolean }> => api(`/api/hosts/${id}`, 'DELETE');

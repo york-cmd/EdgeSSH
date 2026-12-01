@@ -1,4 +1,4 @@
-import { api, saveHost, removeHost, refreshHostLocation, hostCredentials, probeHostStats, setHostMeta, touchHost, type CloudHost, type HostInput } from './cloud-api';
+import { api, saveHost, removeHost, refreshHostLocation, hostCredentials, probeHostStats, setHostMeta, touchHost, switchToKeyLogin, type CloudHost, type HostInput } from './cloud-api';
 import type { HostGlobe } from './globe';
 import type { FilePage } from './file-page';
 import type { Snippets } from './snippets';
@@ -121,6 +121,8 @@ export class Dashboard {
             <label class="wide" id="cloud-key-file-field" hidden>私钥文件<input name="privateKeyFile" type="file" accept=".pem,.key,.openssh,text/plain"></label>
             <label class="wide" id="cloud-keychain-field" hidden>已有密钥<select name="keychainId"><option value="">选择密钥</option></select></label>
             <label class="wide" id="cloud-key-passphrase-field" hidden>私钥口令<input name="keyPassphrase" type="password" maxlength="1024" autocomplete="off"><small class="credential-help">私钥带口令时填写，与凭据一起加密保存；未加密则留空。</small></label>
+            <div class="wide host-keyswitch" id="host-keyswitch" hidden><button class="home-button" type="button" id="switch-key-login">切换为密钥登录…</button>
+              <small class="key-login-hint">自动把公钥放到服务器；用新密钥验证能登录后，把这台主机改成密钥登录并删除保存的密码。</small></div>
             <label class="wide">备注<textarea name="note" rows="2" maxlength="1000" placeholder="可选，例如用途、负责人、注意事项。会显示在主机卡片上，也能被搜索到。"></textarea></label>
           </div>
           <details class="host-advanced"><summary>高级设置</summary><div class="host-form-grid">
@@ -132,6 +134,24 @@ export class Dashboard {
           <p class="host-form-disclosure">首次保存会将解析后的公网 IP 发给 IPWho 服务查询城市，不发送密码或私钥。</p>
           <p id="host-form-error" class="host-form-error" role="alert" hidden></p>
           <div class="dialog-actions"><button class="home-button close-dialog" type="button">取消</button><button class="home-button" id="test-cloud-host" type="button">测试连接</button><button class="home-button primary" id="save-cloud-host" type="submit">加密保存</button></div>
+        </form>
+      </dialog>
+      <dialog id="key-login-dialog" class="host-dialog key-login-dialog" aria-labelledby="key-login-title">
+        <form method="dialog" id="key-login-form">
+          <div class="dialog-heading"><div><p class="home-eyebrow">KEY LOGIN</p><h2 id="key-login-title">切换为密钥登录</h2></div>
+            <button type="button" class="home-button" data-key-close aria-label="关闭">×</button></div>
+          <p class="dialog-intro" data-key-host></p>
+          <ol class="key-login-steps"><li>新生成一把 Ed25519 密钥（也可以选密钥链里已有的）</li><li>用当前保存的凭据登录，把公钥写入服务器的 <code>~/.ssh/authorized_keys</code></li>
+            <li>用新密钥实际登录一次</li><li>验证通过后，把这台主机改成密钥登录并删除保存的密码；任何一步失败都不改动主机</li></ol>
+          <div class="host-form-grid">
+            <label class="wide">密钥<select data-key-mode aria-label="使用哪把密钥"><option value="new">新生成一把密钥（推荐，仅用于这台主机）</option><option value="existing">使用密钥链里已有的密钥</option></select></label>
+            <label class="wide" data-key-existing hidden>已有密钥<select data-key-existing-key></select></label>
+            <label class="wide key-login-toggle"><span><input type="checkbox" data-key-disable-password> 同时关闭这台服务器的密码登录</span>
+              <small class="key-login-hint">默认不关。需要 root 或免密 sudo。执行前会逐项验证：新密钥仍能登录、密码确实被拒；任何一项不过都会还原，并有 3 分钟后自动恢复的保险。服务器上的账号密码本身不会被改，sudo 仍可能要用它。</small></label>
+          </div>
+          <p class="host-form-error" data-key-result role="alert" hidden></p>
+          <div class="dialog-actions"><button class="home-button" type="button" data-key-close data-key-cancel>取消</button>
+            <button class="home-button primary" type="submit" data-key-start>开始切换</button></div>
         </form>
       </dialog>`;
     document.body.prepend(this.root);
@@ -194,6 +214,10 @@ export class Dashboard {
       }
     });
     this.get('#test-cloud-host').addEventListener('click', () => void this.test());
+    this.get('#switch-key-login').addEventListener('click', () => this.openKeyLogin());
+    this.get('[data-key-mode]').addEventListener('change', () => { this.get('[data-key-existing]').hidden = (this.get('[data-key-mode]') as HTMLSelectElement).value !== 'existing'; });
+    this.get('#key-login-form').addEventListener('submit', (event) => { event.preventDefault(); void this.runKeyLogin(); });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-key-close]').forEach((button) => { if (!button.disabled) button.addEventListener('click', () => { if (!this.keyLoginBusy) this.get<HTMLDialogElement>('#key-login-dialog').close(); }); });
     this.form.addEventListener('submit', (event) => { event.preventDefault(); void this.save(); });
     this.get('#pause-globe').addEventListener('click', () => {
       this.paused = !this.paused;
@@ -488,6 +512,12 @@ export class Dashboard {
         favorite.title = host.favorite ? '取消收藏' : '收藏';
         favorite.addEventListener('click', () => void this.toggleFavorite(host, favorite));
         title.append(name, favorite);
+        if (host.passwordLoginDisabledAt) {
+          const badge = document.createElement('span'); badge.className = 'host-badge';
+          badge.textContent = '密码登录已关';
+          badge.title = `服务器已禁止 SSH 密码登录（${new Date(host.passwordLoginDisabledAt).toLocaleString('zh-CN', { hour12: false })}），只能用密钥登录。`;
+          title.append(badge);
+        }
         const address = document.createElement('span'); address.textContent = `${host.username}@${host.host}:${host.port}`; address.title = address.textContent;
         copy.append(title, address);
         if (host.note) {
@@ -661,10 +691,77 @@ export class Dashboard {
       const option = document.createElement('option'); option.value = group; groups.append(option);
     }
     this.get('#host-form-error').hidden = true;
+    // 已经在用密钥链的主机没有必要再切换；没保存凭据的主机没法自己把公钥放上去，也不显示。
+    this.get('#host-keyswitch').hidden = !host || host.keychainId !== undefined || !host.hasCredential;
     this.updateCredentialFields(); this.dialog.showModal(); this.field('name').focus();
   }
 
   private closeEditor(): void { if (!this.busy) this.dialog.close(); }
+
+  private keyLoginHost?: CloudHost;
+  private keyLoginBusy = false;
+
+  /** 打开「切换为密钥登录」确认框。编辑框保持打开：切换失败时服务器上的主机资料不会变。 */
+  private openKeyLogin(): void {
+    const host = this.editing;
+    if (!host || this.keyLoginBusy) return;
+    this.keyLoginHost = host;
+    this.get('[data-key-host]').textContent = `主机「${host.name}」（${host.username}@${host.host}:${host.port}）`;
+    this.get<HTMLSelectElement>('[data-key-mode]').value = 'new';
+    this.get('[data-key-existing]').hidden = true;
+    (this.get('[data-key-disable-password]') as HTMLInputElement).checked = false;
+    const result = this.get<HTMLElement>('[data-key-result]');
+    result.hidden = true; result.textContent = ''; result.classList.remove('is-success');
+    const start = this.get<HTMLButtonElement>('[data-key-start]');
+    start.hidden = false; start.disabled = false; start.textContent = '开始切换';
+    this.get<HTMLButtonElement>('[data-key-cancel]').textContent = '取消';
+    this.fillKeyLoginKeys();
+    void this.actions.keychain.load().then(() => this.fillKeyLoginKeys()).catch(() => undefined);
+    this.get<HTMLDialogElement>('#key-login-dialog').showModal();
+  }
+
+  private fillKeyLoginKeys(): void {
+    fillKeychainSelect(this.get<HTMLSelectElement>('[data-key-existing-key]'), this.actions.keychain.keys, '');
+  }
+
+  private async runKeyLogin(): Promise<void> {
+    const host = this.keyLoginHost;
+    if (!host || this.keyLoginBusy) return;
+    const mode = this.get<HTMLSelectElement>('[data-key-mode]').value;
+    const keychainId = this.get<HTMLSelectElement>('[data-key-existing-key]').value;
+    const result = this.get<HTMLElement>('[data-key-result]');
+    if (mode === 'existing' && !keychainId) { result.hidden = false; result.textContent = '请选择一把已有的密钥。'; return; }
+    const disablePasswordLogin = (this.get('[data-key-disable-password]') as HTMLInputElement).checked;
+    this.keyLoginBusy = true;
+    const start = this.get<HTMLButtonElement>('[data-key-start]');
+    const cancel = this.get<HTMLButtonElement>('[data-key-cancel]');
+    start.disabled = true; start.textContent = '正在切换…'; cancel.disabled = true;
+    result.hidden = false; result.classList.remove('is-success');
+    result.textContent = disablePasswordLogin ? '正在执行：生成密钥 → 部署公钥 → 验证登录 → 关闭密码登录 → 逐项验证…' : '正在执行：生成密钥 → 部署公钥 → 验证登录…';
+    const again = (): void => { start.disabled = false; start.textContent = '重试'; };
+    try {
+      const report = await switchToKeyLogin(host.id, { ...(mode === 'existing' ? { keychainId } : {}), disablePasswordLogin });
+      if (!report.switched) {
+        result.textContent = report.error ?? '切换没有完成，主机未改动。';
+        again();
+        return;
+      }
+      result.classList.add('is-success');
+      result.textContent = `已切换为密钥登录${report.key ? `（密钥「${report.key.name}」）` : ''}，保存的密码已删除。${report.passwordLoginDisabled ? '这台服务器的密码登录已关闭。' : '这台服务器仍允许密码登录。'}`;
+      start.hidden = true; cancel.textContent = '完成';
+      // 服务器上的记录已经变了：关掉还拿着旧资料的编辑框，免得之后「保存」把旧资料写回去；再刷新列表和密钥链。
+      this.editing = undefined;
+      if (this.dialog.open) this.dialog.close();
+      this.setHosts(this.hosts.map((item) => item.id === host.id ? report.host : item));
+      void this.actions.keychain.load();
+    } catch (error) {
+      result.textContent = error instanceof Error ? error.message : '切换失败，请稍后重试。';
+      again();
+    } finally {
+      this.keyLoginBusy = false;
+      cancel.disabled = false;
+    }
+  }
   private updateCredentialFields(): void {
     const method = this.field('authMethod').value;
     this.get('#cloud-password-field').hidden = method !== 'password';
