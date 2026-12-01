@@ -7,6 +7,7 @@ import { readKeychainKey } from './keychain';
 import { refreshHostStats } from './host-stats';
 import type { HostStats } from '../backend/host-stats';
 import { cleanNote, touchHost, updateHostMeta } from './host-meta';
+import { execHost } from './host-exec';
 
 export interface HostPayload {
   name: string;
@@ -116,7 +117,7 @@ function validate(body: Record<string, unknown>, previous?: HostPayload): HostPa
 }
 
 export async function hostsRoute(request: Request, env: Env, accountId: string, pathname: string): Promise<Response> {
-  const match = /^\/api\/hosts(?:\/([a-f0-9-]{36})(?:\/(credentials|location|system|stats|meta|touch))?)?$/.exec(pathname);
+  const match = /^\/api\/hosts(?:\/([a-f0-9-]{36})(?:\/(credentials|location|system|stats|meta|touch|exec))?)?$/.exec(pathname);
   if (!match) throw new APIError('接口不存在。', 404);
   const [, id, action] = match;
   if (!id && request.method === 'GET') {
@@ -165,6 +166,7 @@ export async function hostsRoute(request: Request, env: Env, accountId: string, 
     if (action === 'touch' && request.method === 'POST') {
       return json({ host: metadata(id, await touchHost(previous, env, accountId, id), previousRow.updated_at) });
     }
+    if (action === 'exec' && request.method === 'POST') return execHost(request, env, accountId, id);
     if (action === 'location' && request.method === 'POST') {
       await refreshLocation(previous);
       const encrypted = await encryptHost(previous, env.ENCRYPTION_KEY, accountId, id);

@@ -11,6 +11,7 @@ import { systemIcon } from './os-icons';
 import { testConnection } from './connection-test';
 import { describeHostStats } from './host-stats';
 import { HOST_VIEWS, matchesHostView, sortForHostView, type HostView } from './host-views';
+import { BatchPage } from './batch-page';
 import './dashboard.css';
 
 interface DashboardActions {
@@ -35,6 +36,7 @@ const icons = {
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
   star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
   note: '<path d="M15 3h6v6"/><path d="M21 3 12 12"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  batch: '<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>',
 };
 function icon(name: keyof typeof icons): string { return `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`; }
 
@@ -57,6 +59,7 @@ export class Dashboard {
   private readonly form: HTMLFormElement;
   private readonly forwarding = new ForwardPage();
   private readonly agentCli = new AgentCliPage();
+  private readonly batch = new BatchPage();
 
   constructor(private readonly actions: DashboardActions) {
     this.root.id = 'dashboard';
@@ -74,6 +77,7 @@ export class Dashboard {
           <button class="rail-item" id="rail-snippets">${icon('snippets')}<span>代码片段</span></button>
           <button class="rail-item" id="rail-keychain"><span>密钥链</span></button>
           <button class="rail-item" id="rail-forward">${icon('forward')}<span>端口转发</span></button>
+          <button class="rail-item" id="rail-batch">${icon('batch')}<span>批量执行</span></button>
           <button class="rail-item" id="rail-agent-cli"><span>Agent CLI</span></button>
           <button class="rail-item" id="quick-connect">${icon('terminal')}<span>快速连接</span></button>
           <span class="rail-security" title="管理员身份认证">${icon('shield')}<span id="auth-provider-label">身份<br>保护</span></span>
@@ -134,6 +138,7 @@ export class Dashboard {
     this.get('.home-layout').append(this.actions.files.root);
     this.get('.home-layout').append(this.actions.snippets.page);
     this.get('.home-layout').append(this.forwarding.root);
+    this.get('.home-layout').append(this.batch.root);
     this.get('.home-layout').append(this.actions.keychain.root);
     this.get('.home-layout').append(this.agentCli.root);
     this.get('#rail-keychain').prepend(createElement(KeyRound));
@@ -166,6 +171,7 @@ export class Dashboard {
     this.get('#rail-snippets').addEventListener('click', () => this.showSnippets());
     this.get('#rail-keychain').addEventListener('click', () => this.showKeychain());
     this.get('#rail-forward').addEventListener('click', () => this.showForwarding());
+    this.get('#rail-batch').addEventListener('click', () => this.showBatch());
     this.get('#rail-agent-cli').addEventListener('click', () => this.showAgentCli());
     for (const id of ['#quick-connect', '#bottom-quick']) this.get(id).addEventListener('click', async () => {
       if (this.busy || !this.actions.files.confirmLeave()) return;
@@ -251,6 +257,7 @@ export class Dashboard {
     this.hosts = hosts;
     this.actions.files.setHosts(hosts);
     this.forwarding.setHosts(hosts);
+    this.batch.setHosts(hosts);
     if (this.group && !hosts.some((host) => host.group === this.group)) this.group = '';
     this.renderFilters(); this.renderList();
     this.globe?.setHosts(hosts);
@@ -270,6 +277,7 @@ export class Dashboard {
     this.agentCli.hide();
     this.actions.keychain.hide();
     this.forwarding.hide();
+    this.batch.hide();
     this.actions.files.hide();
     this.actions.snippets.hide();
     this.isHome = true; this.root.hidden = false;
@@ -284,6 +292,7 @@ export class Dashboard {
     this.agentCli.hide();
     this.actions.keychain.hide();
     this.forwarding.hide();
+    this.batch.hide();
     this.actions.files.hide();
     this.actions.snippets.hide();
     this.isHome = false; this.root.hidden = true;
@@ -298,6 +307,7 @@ export class Dashboard {
     this.agentCli.hide();
     this.actions.keychain.hide();
     this.forwarding.hide();
+    this.batch.hide();
     this.actions.snippets.hide();
     this.isHome = false; this.root.hidden = false;
     this.get('.home-content').hidden = true;
@@ -313,6 +323,7 @@ export class Dashboard {
     this.agentCli.hide();
     this.actions.keychain.hide();
     this.forwarding.hide();
+    this.batch.hide();
     // 仅切换视图，不结束 SSH；在片段页编辑后可回到同一会话。
     this.actions.files.hide();
     this.isHome = false; this.root.hidden = false;
@@ -330,6 +341,7 @@ export class Dashboard {
     this.actions.keychain.hide();
     this.actions.files.hide();
     this.actions.snippets.hide();
+    this.batch.hide();
     this.isHome = false; this.root.hidden = false;
     this.get('.home-content').hidden = true;
     document.getElementById('app')!.hidden = true;
@@ -339,10 +351,25 @@ export class Dashboard {
     this.forwarding.show();
   }
 
+  showBatch(): void {
+    if (!this.actions.files.confirmLeave()) return;
+    this.agentCli.hide();
+    this.actions.keychain.hide();
+    this.actions.files.hide();
+    this.actions.snippets.hide();
+    this.forwarding.hide();
+    this.isHome = false; this.root.hidden = false;
+    this.get('.home-content').hidden = true;
+    document.getElementById('app')!.hidden = true;
+    document.body.dataset.view = 'batch'; this.selectNavigation('rail-batch');
+    this.get('#rail-batch').scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    this.globe?.setActive(false); this.batch.show();
+  }
+
   showKeychain(): void {
     if (!this.actions.files.confirmLeave()) return;
     this.agentCli.hide();
-    this.actions.files.hide(); this.actions.snippets.hide(); this.forwarding.hide();
+    this.actions.files.hide(); this.actions.snippets.hide(); this.forwarding.hide(); this.actions.keychain.hide(); this.batch.hide();
     this.isHome = false; this.root.hidden = false;
     this.get('.home-content').hidden = true;
     document.getElementById('app')!.hidden = true;
@@ -353,7 +380,7 @@ export class Dashboard {
 
   showAgentCli(): void {
     if (!this.actions.files.confirmLeave()) return;
-    this.actions.files.hide(); this.actions.snippets.hide(); this.forwarding.hide(); this.actions.keychain.hide();
+    this.actions.files.hide(); this.actions.snippets.hide(); this.forwarding.hide(); this.actions.keychain.hide(); this.batch.hide();
     this.isHome = false; this.root.hidden = false;
     this.get('.home-content').hidden = true;
     document.getElementById('app')!.hidden = true;

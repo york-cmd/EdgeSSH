@@ -1,4 +1,5 @@
 import { demoApiResult } from './demo-hosts';
+import type { ExecResult } from './batch-logic';
 
 export interface HostLocation {
   ip?: string; city: string; region?: string; country: string; countryCode: string; latitude: number; longitude: number;
@@ -92,6 +93,9 @@ export const setHostMeta = async (id: string, patch: { favorite?: boolean; note?
 /** 连接前上报一次，用于「最近」「常用」视图。 */
 export const touchHost = async (id: string): Promise<CloudHost> =>
   (await api<{ host: CloudHost }>(`/api/hosts/${id}/touch`, 'POST')).host;
+/** 让 Worker 用已保存凭据以非交互方式执行一条命令；连不上、认证失败等放在结果的 failure 里。 */
+export const execHost = async (id: string, command: string, timeoutMs: number): Promise<ExecResult> =>
+  (await api<{ result: ExecResult }>(`/api/hosts/${id}/exec`, 'POST', { command, timeoutMs })).result;
 export const saveHost = async (input: HostInput, id?: string): Promise<CloudHost> =>
   (await api<{ host: CloudHost }>(id ? `/api/hosts/${id}` : '/api/hosts', id ? 'PUT' : 'POST', input)).host;
 export const removeHost = (id: string): Promise<{ ok: boolean }> => api(`/api/hosts/${id}`, 'DELETE');
