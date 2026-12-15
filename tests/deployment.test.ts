@@ -40,9 +40,10 @@ test('generated config preserves application bindings and paths without persisti
   assert.deepEqual(config.d1_databases, [{
     binding: 'DB', database_name: database.name, database_id: database.uuid, migrations_dir: 'migrations',
   }]);
-  for (const key of ['main', 'assets', 'build', 'migrations', 'durable_objects']) {
+  for (const key of ['main', 'assets', 'build', 'migrations', 'durable_objects', 'compatibility_flags']) {
     assert.deepEqual(config[key], template[key]);
   }
+  assert.ok((config.compatibility_flags as string[]).includes('webcrypto_modern_algorithms'));
   const serialized = stringify(config);
   for (const value of [env.CLOUDFLARE_API_TOKEN, ...Object.values(settings.secrets)]) {
     assert.equal(serialized.includes(value), false);
@@ -61,6 +62,22 @@ test('main and preview configs use the same preview origin and isolate preview b
   assert.equal(preview.assets, undefined);
   assert.equal(preview.vars && Object.keys(preview.vars as object).length, 1);
   assert.deepEqual(preview.durable_objects, { bindings: [{ name: 'SSH_SESSIONS', class_name: 'SSHSessionDO', script_name: 'edgessh' }] });
+});
+
+test('main and both preview deployment paths disable billable Worker telemetry by default', async () => {
+  const main = createDeploymentConfig(template, settings, database);
+  const preview = createPreviewDeploymentConfig(template, settings, 'https://edgessh-preview.example.com');
+  const manualPreview = parse(await readFile(new URL('../wrangler.preview.toml', import.meta.url), 'utf8'));
+  for (const config of [main, preview, manualPreview]) {
+    assert.equal(config.logpush, false);
+    assert.deepEqual(config.observability, {
+      enabled: false,
+      redact_query_string: true,
+      logs: { enabled: false, invocation_logs: false },
+      traces: { enabled: false },
+      issues: { enabled: false },
+    });
+  }
 });
 
 test('worker, database and custom domain can be configured for another account', () => {

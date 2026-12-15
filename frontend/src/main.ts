@@ -667,6 +667,7 @@ const terminal = new Terminal({
   fontSize: 13,
   lineHeight: 1.18,
   letterSpacing: 0,
+  macOptionClickForcesSelection: true,
   scrollback: 10_000,
   tabStopWidth: 8,
   theme: terminalTheme(),
@@ -678,6 +679,8 @@ terminal.open(ui.terminalElement);
 installTerminalClipboard(terminal, {
   localize: bilingual,
   notify: (message, error) => toast(message, error ? 'error' : 'info'),
+  canPaste: () => connectionState === 'connected' && socket?.readyState === WebSocket.OPEN,
+  send: sendTerminalData,
 });
 const setTerminalHighlightScheme = attachTerminalHighlights(terminal, ui.terminalHighlight);
 terminalTools = createTerminalTools({
@@ -1597,6 +1600,10 @@ function handleServerMessage(message: ServerMessage): void {
     return;
   }
   if (type === 'status') {
+    if (message.event === 'kex_negotiated' && message.message) {
+      event(bilingual(`密钥交换算法（KEX）：${message.message}`, `Key exchange algorithm (KEX): ${message.message}`), 'protocol');
+      return;
+    }
     const text = bilingualServerMessage(message.message, message.event, 'SSH handshake in progress');
     event(text, message.event ?? 'status');
     updateConnectionStatus(messageTranslation(text));

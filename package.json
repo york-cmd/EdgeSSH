@@ -19,6 +19,7 @@
     "test:cli:ssh": "node --test tests/cli-ssh.integration.mjs",
     "test:exec:ssh": "node --test tests/host-exec.integration.mjs",
     "test:key-login:ssh": "node --test tests/host-key-login.integration.mjs",
+    "test:ssh:kex": "node --test tests/ssh-kex.integration.mjs",
     "fetch:sshd-debs": "node tests/sshd-debs-fetch.mjs",
     "test:hardening:container": "node tests/sshd-hardening.container.mjs",
     "test:cli:production": "node scripts/test-cli-production.mjs"
@@ -54,7 +55,7 @@
     "simple-icons": "^15.22.0"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20260727.1",
+    "@cloudflare/workers-types": "^5.20261001.1",
     "@playwright/test": "^1.63.0",
     "@types/node": "^22.20.4",
     "@types/react": "^19.3.0",
@@ -63,7 +64,7 @@
     "smol-toml": "^1.8.0",
     "typescript": "^5.9.2",
     "vite": "^7.0.6",
-    "wrangler": "^4.134.0"
+    "wrangler": "^4.146.0"
   },
   "engines": {
     "node": ">=22.12.0"
