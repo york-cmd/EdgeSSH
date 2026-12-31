@@ -1615,6 +1615,15 @@ button:disabled {
   border-top: 1px solid var(--term-border);
 }
 
+/* 发送快捷键提示；窄屏上让位给按钮，避免页脚横向溢出。 */
+.command-editor-hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--term-muted);
+  white-space: nowrap;
+  user-select: none;
+}
+
 .command-editor-action,
 .command-editor-send,
 .command-editor-send-menu {
@@ -1633,6 +1642,11 @@ button:disabled {
   position: relative;
   display: flex;
   margin-left: auto;
+}
+
+/* 提示已经顶到右边时，发送按钮组不再额外让位。 */
+.command-editor-hint + .command-send-group {
+  margin-left: 0;
 }
 
 .command-editor-send {
@@ -1739,6 +1753,10 @@ button:disabled {
   }
 
   .command-editor-toggle span {
+    display: none;
+  }
+
+  .command-editor-hint {
     display: none;
   }
 

@@ -69,6 +69,7 @@ export function installTerminalClipboard(terminal: Terminal, options: ClipboardO
   let cutTarget: CutTarget | null = null;
   let nativePasteHandled = false;
   let pasteFallbackTimer = 0;
+  let pasteAttempt = 0;
 
   const enabledMenuItems = () => menuItems.filter((item) => !item.disabled);
 
@@ -152,11 +153,13 @@ export function installTerminalClipboard(terminal: Terminal, options: ClipboardO
     }
   };
 
-  const pasteFromClipboard = async () => {
+  const pasteFromClipboard = async (attempt?: number) => {
     if (!canPaste()) return;
     try {
       if (!navigator.clipboard?.readText) throw new Error('Clipboard read unavailable');
       const text = await navigator.clipboard.readText();
+      // 键盘触发的兜底：等待剪贴板期间原生 paste 事件已经把内容交给 xterm 的话，再粘就是重复两遍。
+      if (attempt !== undefined && nativePasteHandled) return;
       if (!canPaste()) return;
       if (!text) {
         options.notify(options.localize('剪贴板为空。', 'Clipboard is empty.'), false);
@@ -209,9 +212,12 @@ export function installTerminalClipboard(terminal: Terminal, options: ClipboardO
     enabledMenuItems()[0]?.focus({ preventScroll: true });
   }, true);
 
-  // 捕获原生 paste 事件：已连接时清理旧选区并交给 xterm 处理（保留括号粘贴模式），未连接时拦截。
+  // 捕获原生 paste 事件：已连接时清理旧选区并交给 xterm 处理（保留括号粘贴模式），未连接时拦截；
+  // 同时取消键盘兜底——原生事件来了就不需要 Clipboard API 再粘一遍。
   element.addEventListener('paste', (event) => {
     nativePasteHandled = true;
+    window.clearTimeout(pasteFallbackTimer);
+    pasteFallbackTimer = 0;
     if (!canPaste()) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -336,10 +342,11 @@ export function installTerminalClipboard(terminal: Terminal, options: ClipboardO
       // 若浏览器未对该组合键触发原生 paste（如部分环境下的 Ctrl+Shift+V），再回退到 Clipboard API。
       if (event.type === 'keydown' && canPaste()) {
         nativePasteHandled = false;
+        const attempt = ++pasteAttempt;
         window.clearTimeout(pasteFallbackTimer);
         pasteFallbackTimer = window.setTimeout(() => {
           pasteFallbackTimer = 0;
-          if (!nativePasteHandled && canPaste()) void pasteFromClipboard();
+          if (!nativePasteHandled && canPaste()) void pasteFromClipboard(attempt);
         }, 0);
       }
       return false;
