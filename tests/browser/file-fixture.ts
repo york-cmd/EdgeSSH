@@ -12,7 +12,7 @@ const entry = (name: string, type = 'file', size = 12) => ({
 });
 
 // 只在测试浏览器内模拟 API/协议，不访问真实主机、不增加生产认证绕过。
-export async function fileFixture(page: Page, options: { firstSeen?: boolean; credentialError?: boolean; noHosts?: boolean; holdUpload?: boolean; omitUploadMtime?: boolean; saveError?: boolean; readError?: boolean; uploadWindow?: number; holdUploadAcks?: boolean; discardUploadBody?: boolean } = {}) {
+export async function fileFixture(page: Page, options: { firstSeen?: boolean; credentialError?: boolean; noHosts?: boolean; holdUpload?: boolean; omitUploadMtime?: boolean; saveError?: boolean; readError?: boolean; uploadWindow?: number; holdUploadAcks?: boolean; discardUploadBody?: boolean; hideUploadsDir?: boolean } = {}) {
   const hosts = options.noHosts ? [] : [host('alpha', 'Tokyo production', '192.0.2.10'), host('beta', 'Singapore backup', '192.0.2.20')];
   const directories = new Map([
     ['/', [entry('root', 'directory')]],
@@ -83,6 +83,7 @@ export async function fileFixture(page: Page, options: { firstSeen?: boolean; cr
       if (type === 'sftp_init') send({ type: 'sftp_ready', cwd: '/root', version: 3 });
       if (type === 'sftp_list') {
         if (path === '/forbidden') send({ type: 'sftp_error', requestId, message: 'Permission denied' });
+        else if (options.hideUploadsDir && path === '/root/edgessh-uploads' && !directories.has(path)) send({ type: 'sftp_error', requestId, message: 'No such file' });
         else send({ type: 'sftp_list_result', requestId, path, entries: directories.get(path) ?? [] });
       }
       if (type === 'sftp_mkdir') {
@@ -121,10 +122,11 @@ export async function fileFixture(page: Page, options: { firstSeen?: boolean; cr
       }
       if (type === 'sftp_upload_cancel') send({ type: 'sftp_upload_cancelled', requestId });
       if (type === 'sftp_upload_end') {
-        const list = directories.get(parent(upload!.path))!;
-        const existing = list.find((item) => item.name === name(upload!.path));
-        if (existing) existing.size = upload!.size;
-        else list.push(entry(name(upload!.path), 'file', upload!.size));
+        // 终端上传落在 ~/edgessh-uploads/ 这类外部目录，目录表里可能没有它的条目，容错处理。
+        const list = directories.get(parent(upload!.path));
+        const existing = list?.find((item) => item.name === name(upload!.path));
+        if (list && existing) existing.size = upload!.size;
+        else if (list) list.push(entry(name(upload!.path), 'file', upload!.size));
         const target = textFiles.get(upload!.path);
         if (target) {
           target.content = Buffer.concat(uploaded).toString('utf8');

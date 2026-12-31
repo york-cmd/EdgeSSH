@@ -17,6 +17,7 @@ import { countryFlag } from './flags';
 import { ProcessManager, collectProcessManagerElements, type NetworkSample } from './process-manager';
 import { resetTerminalForConnection } from './terminal-session';
 import { installTerminalClipboard } from './terminal-clipboard';
+import { installTerminalUpload } from './terminal-upload';
 import { attachTerminalHighlights } from './terminal-highlights';
 import { createTerminalTools, type TerminalToolsController } from './terminal-tools';
 import { WebSocketReconnectManager } from './ws-reconnect';
@@ -687,6 +688,16 @@ installTerminalClipboard(terminal, {
   notify: (message, error) => toast(message, error ? 'error' : 'info'),
   canPaste: () => connectionState === 'connected' && socket?.readyState === WebSocket.OPEN,
   send: sendTerminalData,
+});
+// 终端图片粘贴与文件拖拽上传：复用文件管理器的 SFTP 通道，传完在光标处插入远端路径。
+installTerminalUpload({
+  terminal,
+  element: terminal.element!,
+  fileManager: () => fileManager,
+  connected: () => connectionState === 'connected' && socket?.readyState === WebSocket.OPEN,
+  localize: bilingual,
+  notify: (message, error) => toast(message, error ? 'error' : 'info'),
+  insertText: (text) => terminal.paste(text),
 });
 const setTerminalHighlightScheme = attachTerminalHighlights(terminal, ui.terminalHighlight);
 terminalTools = createTerminalTools({
