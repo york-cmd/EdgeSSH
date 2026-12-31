@@ -81,6 +81,14 @@ interface UploadSource {
   slice(start: number, end: number): Promise<ArrayBuffer>;
 }
 
+/** 终端粘贴/拖拽上传用的结果回调；文件管理器自己的 UI 上传不传它。 */
+export interface UploadHooks {
+  /** 上传结束：无参为成功，参数是失败原因（服务端消息或 'busy' / 'too-large' / 'invalid-name' / 'cancelled'）。 */
+  onDone?: (error?: string) => void;
+  /** 已确认写入的字节百分比（0-100）。 */
+  onProgress?: (percent: number) => void;
+}
+
 interface UploadState {
   generation: number;
   requestId: string;
@@ -93,6 +101,9 @@ interface UploadState {
   autoSave?: boolean;
   /** 保存结束时回调（关闭 / 断开前的 flush 用它等待结果）。 */
   editorDone?: (completed: boolean) => void;
+  /** 终端上传的回调（见 UploadHooks）。 */
+  terminalDone?: (error?: string) => void;
+  terminalProgress?: (percent: number) => void;
   sent: number;
   acknowledged: number;
   sending: boolean;
@@ -296,6 +307,12 @@ export class FileManager {
     reject: (error: Error) => void;
     generation: number;
   }>();
+  /** Pending mkdir promises from ensureRemoteDirectory, keyed by `dir-` prefixed requestId. */
+  private directoryRequests = new Map<string, {
+    resolve: () => void;
+    reject: (error: Error) => void;
+    generation: number;
+  }>();
   /** Registered cwd-change listeners, notified on every successful cwd mutation. */
   private cwdListeners = new Set<CwdChangeListener>();
 
@@ -372,6 +389,7 @@ export class FileManager {
       this.textRead = null;
       this.activeListRequest = null;
       this.rejectTreeLists(new Error('SFTP connection closed'));
+      this.rejectDirectoryRequests(new Error('SFTP connection closed'));
       if (event.code !== 1000 && event.code !== 1005) {
         // Unexpected drop. Auto-reconnect unless the user intentionally tore the session down.
         if (this.wantConnection) {
@@ -412,6 +430,7 @@ export class FileManager {
     this.pending.clear();
     this.activeListRequest = null;
     this.rejectTreeLists(new Error('SFTP session reset'));
+    this.rejectDirectoryRequests(new Error('SFTP session reset'));
     this.abortTransfers(false);
     if (socket) {
       if (socket.readyState === WebSocket.OPEN) {
@@ -556,15 +575,43 @@ export class FileManager {
     return () => { this.cwdListeners.delete(listener); };
   }
 
-  async upload(file: File, destination?: string): Promise<void> {
-    if (!this.ready || this.hasTransfer() || this.uploadConfirmationPending) return;
+  /** SFTP 登录后的起始目录（远端用户主目录）；连接建立前是 '/'。 */
+  get homeDirectory(): string {
+    return this.homePath;
+  }
+
+  /** 确保某个目录存在：终端上传落盘目录用它（目录不存在时才发 mkdir）。 */
+  ensureRemoteDirectory(path: string): Promise<void> {
+    if (!this.ready || !this.isSocketOpen()) {
+      return Promise.reject(new Error(this.localize({ zh: 'SFTP 尚未就绪。', en: 'SFTP is not ready.' })));
+    }
+    let normalized: string;
+    try {
+      normalized = normalizePath(path);
+    } catch {
+      return Promise.reject(new Error(this.localize({ zh: '路径无效。', en: 'Invalid path.' })));
+    }
+    const requestId = `dir-${this.generation}-${++this.requestSequence}`;
+    return new Promise((resolve, reject) => {
+      this.directoryRequests.set(requestId, { resolve, reject, generation: this.generation });
+      this.send({ type: 'sftp_mkdir', requestId, path: normalized });
+    });
+  }
+
+  async upload(file: File, destination?: string, hooks?: UploadHooks): Promise<void> {
+    if (!this.ready || this.hasTransfer() || this.uploadConfirmationPending) {
+      hooks?.onDone?.('busy');
+      return;
+    }
     if (file.size > MAX_SFTP_UPLOAD_SIZE) {
       this.showError(this.localize({ zh: '上传文件不能超过 2 GiB。', en: 'Uploads cannot exceed 2 GiB.' }));
+      hooks?.onDone?.('too-large');
       return;
     }
     let path: string;
     try { path = normalizePath(destination ?? joinPath(this.cwd, file.name)); } catch {
       this.showError(this.localize({ zh: '上传文件名无效。', en: 'The upload file name is invalid.' }));
+      hooks?.onDone?.('invalid-name');
       return;
     }
     const existing = this.entries.find((entry) => joinPath(this.cwd, entry.name) === path);
@@ -591,7 +638,10 @@ export class FileManager {
       }
       if (!overwrite) return;
     }
-    if (generation !== this.generation || !this.ready || this.hasTransfer() || !this.isSocketOpen()) return;
+    if (generation !== this.generation || !this.ready || this.hasTransfer() || !this.isSocketOpen()) {
+      hooks?.onDone?.('busy');
+      return;
+    }
     const requestId = this.createRequest('upload', path);
     this.uploadState = {
       generation: this.generation,
@@ -607,6 +657,7 @@ export class FileManager {
       readyForData: false,
       cancelling: false,
       cancelSent: false,
+      ...(hooks ? { terminalDone: hooks.onDone, terminalProgress: hooks.onProgress } : {}),
     };
     this.showProgress('upload', file.name, 0);
     this.send({ type: 'sftp_upload_start', requestId, path, size: file.size, overwrite });
@@ -1159,6 +1210,15 @@ export class FileManager {
       this.handleTransferCancelled(message, type === 'sftp_upload_cancelled' ? 'upload' : 'download');
       return;
     }
+    // 只认领 ensureRemoteDirectory 的 dir- 请求；普通 UI 的 mkdir 走下面的 handleMutationResult。
+    if (type === 'sftp_mkdir_result' && String(message.requestId ?? '').startsWith('dir-')) {
+      const entry = this.directoryRequests.get(String(message.requestId));
+      if (entry && entry.generation === this.generation) {
+        this.directoryRequests.delete(String(message.requestId));
+        entry.resolve();
+      }
+      return;
+    }
     if (type === 'sftp_error') {
       this.handleServerError(message);
       return;
@@ -1503,6 +1563,7 @@ export class FileManager {
     }
     state.acknowledged = acknowledged;
     this.showProgress('upload', state.source.name, state.source.size === 0 ? 100 : (state.acknowledged / state.source.size) * 100);
+    state.terminalProgress?.(state.source.size === 0 ? 100 : (state.acknowledged / state.source.size) * 100);
     if (state.cancelling) {
       this.sendUploadCancel(state);
       return;
@@ -1545,6 +1606,7 @@ export class FileManager {
     this.pending.delete(state.requestId);
     this.uploadState = null;
     this.hideProgress();
+    state.terminalDone?.();
     const mtime = numberValue(message.mtime);
     const savingEditor = state.editorContent !== undefined;
     if (savingEditor && this.editor && this.editorDocument) {
@@ -1657,6 +1719,15 @@ export class FileManager {
       this.rejectTreeList(message, requestId);
       return;
     }
+    // === ensureRemoteDirectory 的 mkdir 失败同样单独路由 ===
+    if (requestId.startsWith('dir-')) {
+      const entry = this.directoryRequests.get(requestId);
+      if (entry && entry.generation === this.generation) {
+        this.directoryRequests.delete(requestId);
+        entry.reject(new Error(typeof message.message === 'string' && message.message ? message.message : 'mkdir failed'));
+      }
+      return;
+    }
     const pending = requestId ? this.pending.get(requestId) : undefined;
     // 打开编辑器失败不依赖 pending 是否还在（读取请求可能已被取消）。
     if (pending?.operation === 'readText' || (requestId && this.editorRequest?.requestId === requestId)) {
@@ -1700,6 +1771,7 @@ export class FileManager {
     if (transfer) {
       this.abortTransfers(true);
     }
+    if (upload) upload.terminalDone?.(serverMessage);
     if (upload?.editorContent !== undefined) {
       if (message.conflict === true) {
         void this.handleEditorConflict(upload.editorContent, upload.autoSave === true);
@@ -1762,6 +1834,13 @@ export class FileManager {
     this.treeLists.clear();
   }
 
+  private rejectDirectoryRequests(error: Error): void {
+    this.directoryRequests.forEach((entry) => {
+      entry.reject(error);
+    });
+    this.directoryRequests.clear();
+  }
+
   /** 记录该主机最后成功列出的目录（localStorage 只存主机 id、路径、时间戳）。 */
   private rememberDirectory(directory: string): void {
     if (!this.hostId || !this.paths) return;
@@ -1784,6 +1863,7 @@ export class FileManager {
 
   private completeCancelledTransfer(state: UploadState | DownloadState): void {
     if (state !== this.uploadState && state !== this.downloadState) return;
+    if (state === this.uploadState) state.terminalDone?.('cancelled');
     this.pending.delete(state.requestId);
     this.abortTransfers(true);
     this.setStatus({ zh: '传输已取消', en: 'Transfer cancelled' });
@@ -1867,6 +1947,7 @@ export class FileManager {
   private failTransfer(message: string): void {
     const requestId = this.uploadState?.requestId ?? this.downloadState?.requestId;
     if (requestId) this.pending.delete(requestId);
+    this.uploadState?.terminalDone?.(message);
     this.abortTransfers(true);
     this.showError(message);
   }

@@ -1390,6 +1390,24 @@ button:disabled {
 #terminal {
   width: 100%;
   height: 100%;
+  position: relative;
+}
+
+/* 拖拽文件到终端时的高亮浮层；靠 dragover 心跳保持显示。 */
+.terminal-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--term-fg, inherit);
+  background: color-mix(in srgb, var(--term-bg, #10151c) 72%, transparent);
+  border: 2px dashed var(--term-control-border-hover, currentColor);
+  border-radius: 4px;
+  pointer-events: none;
 }
 
 .terminal-context-menu {
