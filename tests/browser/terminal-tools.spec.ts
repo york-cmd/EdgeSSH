@@ -38,6 +38,9 @@ test('快捷工具栏与命令编辑器通过同一终端输入通道发送', as
   await expect(page.locator('#command-editor')).toBeHidden();
   await page.locator('#command-editor-toggle').click();
   await expect(page.locator('#command-editor')).toBeVisible();
+  // ⌘/Ctrl+Enter 发送的提示桌面端可见，移动端隐藏
+  if (testInfo.project.name === 'mobile') await expect(page.locator('.command-editor-hint')).toBeHidden();
+  else await expect(page.locator('.command-editor-hint')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('terminal-tools-connected.png'), fullPage: true });
 });
 
@@ -54,6 +57,8 @@ test('移动端工具栏横向滚动且页面不产生横向溢出', async ({ pa
   }));
   expect(scrollState.scrollWidth).toBeGreaterThan(scrollState.clientWidth);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  // 窄屏上快捷键提示隐藏，页脚只留按钮
+  await expect(page.locator('.command-editor-hint')).toBeHidden();
   await page.screenshot({ path: testInfo.outputPath('terminal-tools-mobile.png'), fullPage: true });
 });
 

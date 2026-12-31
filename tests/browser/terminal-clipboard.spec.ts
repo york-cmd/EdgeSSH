@@ -10,6 +10,8 @@ async function terminalFixture(page: Page) {
       denyRead: false,
       fallback: true,
       legacy: [] as string[],
+      /** 设置为一个未决 Promise 时 readText 会挂起，用来复现「原生 paste 晚于兜底定时器」的竞态。 */
+      holdRead: undefined as Promise<void> | undefined,
     };
     (window as any).__clipboardTest = state;
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
@@ -19,6 +21,7 @@ async function terminalFixture(page: Page) {
       },
       readText: async () => {
         if (state.denyRead) throw new DOMException('denied', 'NotAllowedError');
+        if (state.holdRead) await state.holdRead;
         return state.readValue;
       },
     } });
@@ -176,6 +179,40 @@ test('粘贴快捷键拦截 Ctrl+V 控制字节，支持原生 paste 与回退�
   });
   await expect.poll(() => inputs().slice(beforeShiftInsert)).toEqual(['shortcut-fallback']);
   expect(inputs().some((data) => data.includes('\x16'))).toBe(false);
+});
+
+test('兜底定时器先于原生 paste 触发时，等待剪贴板期间到达的原生事件不再重复粘贴', async ({ page }) => {
+  const fixture = await terminalFixture(page);
+  const inputs = () => fixture.calls.filter((call) => call.type === 'input').map((call) => call.data);
+  const textarea = page.locator('.xterm-helper-textarea');
+  await textarea.focus();
+
+  // macOS Cmd+V 的真实时序：0ms 兜底定时器先跑起来并开始读剪贴板，原生 paste 事件随后才到。
+  // 修复前这条路径会把同一份内容发两遍。
+  await page.evaluate(() => {
+    const state = (window as any).__clipboardTest;
+    state.readValue = 'race-duplicate';
+    state.holdRead = new Promise<void>((resolve) => {
+      (window as any).__releaseRead = resolve;
+    });
+  });
+  const before = inputs().length;
+  await textarea.evaluate((node) => {
+    node.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', code: 'KeyV', metaKey: true, bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(30);
+  await textarea.evaluate((node) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'native-wins');
+    node.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect.poll(() => inputs().slice(before)).toEqual(['native-wins']);
+  await page.evaluate(() => {
+    ((window as any).__releaseRead as () => void)();
+    (window as any).__clipboardTest.holdRead = undefined;
+  });
+  await page.waitForTimeout(30);
+  expect(inputs().slice(before)).toEqual(['native-wins']);
 });
 
 test('剪切支持命令行光标处退格删除，历史输出仅复制清选，无选区 Ctrl+X 保留', async ({ page }) => {
