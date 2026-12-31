@@ -16,7 +16,7 @@
     "deploy:validate": "node --experimental-strip-types scripts/deploy.ts --validate-only",
     "deploy": "node --experimental-strip-types scripts/deploy.ts",
     "test:cli": "npm --prefix cli test",
-    "test:cli:ssh": "node --test tests/cli-ssh.integration.mjs",
+    "test:cli:ssh": "node --test tests/cli-ssh.integration.mjs tests/ssh-connection.integration.mjs",
     "test:exec:ssh": "node --test tests/host-exec.integration.mjs",
     "test:key-login:ssh": "node --test tests/host-key-login.integration.mjs",
     "test:ssh:kex": "node --test tests/ssh-kex.integration.mjs",
